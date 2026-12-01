@@ -1,0 +1,766 @@
+#!/usr/bin/env python3
+"""check_package.py <package> – sitemanager-import skill, spec sm-package/2.
+Checks an import package against the spec: valid JSON, required keys, English system names, every media:
+reference, files, fields per placement, blocks and validator rules in component.html, rich text only in a div,
+effects (poster/fallback, level), integrations, page meta (SEO/OG/JSON-LD), languages, menu, JS syntax
+(node --check) and own scope (IIFE), sizes; site logo/favicon (sm-package.json → site) and the
+image limits of the platform (≤ 10 MB, longest side ≤ 4000 px, ≤ 25 megapixel); no id selectors and
+no id on the root, the platform menu markup, data-sm-hero/over_hero, page:<slug>
+links, label/help/row_label/block_labels, repeaters only in block elements,
+short component names, data-theme on dark surfaces, base.js that follows later .reveal elements, SCSS-safe base.css, hover/focus that set color + text-decoration and no Bootstrap 4 classes,
+repeater items with the markup of the first item, heading colours in a coloured component without data-theme,
+header/footer only as layout components in sm-package.json → layout.
+Output: ✓ passed checks, ⚠ warnings, ✗ errors. Exit code 1 if there are errors."""
+import json, os, sys, re, subprocess, glob, shutil
+from bs4 import BeautifulSoup
+
+REQUIRED_FILES = ["sm-package.json", "stylesheet.json", "media.json", "base.css", "base.js", "design-log.md", "report.md", "preview/index.html", "effects/README.md"]
+SYSTEM_DIRS = {"pages", "components", "effects", "media", "logos", "video", "audio", "files", "preview"}
+MEDIA_TYPES = ("image", "icon", "video", "audio", "file")
+TYPE_EXT = {"image": {"jpg", "jpeg", "png", "gif", "webp", "svg"}, "icon": {"svg"}, "video": {"mp4"},
+            "audio": {"mp3"}, "file": {"pdf", "docx", "xlsx", "pptx"}}
+IMG_MAX_BYTES, IMG_MAX_SIDE, IMG_MAX_MP = 10e6, 4000, 25e6                   # platform limits
+DOC_MAX_BYTES, VIDEO_MAX_BYTES, LOGO_MAX_W = 30e6, 100e6, 1000
+try:
+    from PIL import Image
+    Image.MAX_IMAGE_PIXELS = None
+except ImportError: Image = None
+FIELD_TYPES = {"text", "richtext", "embed", "image", "link", "option", "color", "video", "audio", "icon", "album", "repeater"}
+LEGACY = ("data-sm-veld", "data-sm-blok", "data-sm-integratie", "data-sm-keuze", "data-sm-kleur", "data-bron")
+MAX_BYTES = 60000
+INLINE = {"p", "h1", "h2", "h3", "h4", "h5", "h6", "span", "a", "em", "strong", "small", "b", "i", "label", "button", "q", "cite", "time", "abbr", "sup", "sub"}
+
+def split_sel(group):
+    """Split a selector list at top-level commas (not inside :is(), :not(), :has() …)."""
+    out, depth, cur = [], 0, ""
+    for ch in group:
+        depth += (ch == "(") - (ch == ")")
+        if ch == "," and depth == 0: out.append(cur); cur = ""
+        else: cur += ch
+    return out + [cur]
+
+def css_selectors(css):
+    css = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+    css = re.sub(r"@(-webkit-)?keyframes[^{]*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}", "", css)
+    for m in re.finditer(r"([^{}@;]+)\{[^{}]*\}", css):
+        for sel in split_sel(m.group(1)):
+            sel = sel.strip()
+            if sel and sel not in ("from", "to") and not re.fullmatch(r"[\d.]+%", sel): yield sel
+
+def id_selectors(css):
+    """Selectors on an id (#name, [id=…]): the platform renames the root id and makes inner ids unique per placement."""
+    return [x for x in css_selectors(css) if re.search(r"#[A-Za-z_][\w-]*|\[id[~|^$*]?=", x)]
+
+def between_components(css):
+    """Selectors that join two components with > + ~ (the platform may wrap a component in an extra div)."""
+    return [x for x in css_selectors(css) if x.count("[data-sm-comp") >= 2 and re.search(r"\]\s*[>+~]", x)]
+
+def html_rules(c, h, W_):
+    F = []; cid = c["id"]
+    for pat, what in ((r"<script\b", "<script>"), (r"<style\b", "<style>"), (r"\son[a-z]+\s*=", "on*= attribute"), (r"javascript:", "javascript: link"), (r"<\?", "<?")):
+        if re.search(pat, h, re.I): F.append(f"component {cid}: not allowed in component.html: {what}")
+    for old in LEGACY:
+        if old in h: F.append(f"component {cid}: legacy (Dutch) marker {old} – spec v2 uses English names")
+    roots = BeautifulSoup(h, "html.parser").find_all(True, recursive=False)
+    if len(roots) != 1: return F + [f"component {cid}: exactly one root element expected (found {len(roots)})"]
+    r = roots[0]
+    if r.name not in ("section", "header", "footer"): F.append(f"component {cid}: root <{r.name}> (must be section/header/footer)")
+    if r.get("data-sm-comp") != cid: F.append(f"component {cid}: root lacks data-sm-comp=\"{cid}\"")
+    if r.has_attr("data-sm-field"): F.append(f"component {cid}: field on the root (wrapper) is not allowed")
+    names = []
+    for k in r.find_all(True, recursive=False):
+        b = k.get("data-sm-block")
+        if not b: F.append(f"component {cid}: child <{k.name}> of the root without data-sm-block")
+        else: names.append(b)
+    if len(names) != len(set(names)): F.append(f"component {cid}: duplicate block names")
+    for el in r.find_all(attrs={"data-sm-field": True}):
+        n = el["data-sm-field"]
+        if not re.fullmatch(r"[a-z0-9_]+", n): F.append(f"component {cid}: field name '{n}' (a-z0-9_)")
+        # an <a> is a link field (href only); blocks inside it are their own fields
+        blocks = el.find_all(["p", "ul", "ol", "h3", "h4", "blockquote"], recursive=False)
+        if blocks and el.name not in ("div", "a"): F.append(f"component {cid}: rich text '{n}' in <{el.name}> (only allowed in a div)")
+        if el.find_parent(attrs={"data-sm-logo": True}) or el.find_parent(attrs={"data-sm-menu": True}): F.append(f"component {cid}: field '{n}' inside the logo/menu (the platform replaces that content)")
+    if r.has_attr("id"): F.append(f"component {cid}: id=\"{r['id']}\" on the root – the platform gives the root its own id; an anchor is data-sm-anchor=\"…\"")
+    for el in r.find_all(attrs={"data-sm-hero": True}) + ([r] if r.has_attr("data-sm-hero") else []):
+        if el is not r: F.append(f"component {cid}: data-sm-hero belongs on the root of the hero component")
+    if r.has_attr("data-sm-layer") and (r.get("data-sm-layer") != "top" or c.get("type") != "header"): F.append(f"component {cid}: data-sm-layer=\"top\" only on the root of a header")
+    for el in r.find_all(attrs={"data-sm-repeater": True}) + ([r] if r.has_attr("data-sm-repeater") else []):
+        if el.name in INLINE or any(p.name in INLINE for p in el.parents if p is not None and p.name): F.append(f"component {cid}: repeater '{el['data-sm-repeater']}' in an inline element <{el.name if el.name in INLINE else next(p.name for p in el.parents if p.name in INLINE)}> – a repeater gives blocks: put it on a div/ul/ol/tbody/section (one text field with <br> for a title over several lines)")
+    for el in r.find_all("p", attrs={"data-sm-field": True}):
+        W_.append(f"component {cid}: text field '{el['data-sm-field']}' on a <p> gets no inline editing in the platform – use a div with a class")
+    a = r.find(lambda t: t.name == "a" and (t.get("href") or "").startswith("#") and "skip" in " ".join(t.get("class", [])) )
+    if a and not a.has_attr("data-sm-skip-link"): W_.append(f"component {cid}: skip link without data-sm-skip-link (the header JS moves the focus to the first component after the header)")
+    for a in r.find_all("a", href=True):
+        hr = a["href"]
+        if hr.startswith("/") and not hr.startswith("//") and not a.has_attr("data-sm-field") and not a.find_parent(attrs={"data-sm-field": True}) and not a.find_parent(attrs={"data-sm-logo": True}) and not a.find_parent(attrs={"data-sm-menu": True}):
+            W_.append(f"component {cid}: link {hr} is fixed HTML – the import does not rewrite it; a link to a page belongs in a link field")
+    for m in r.find_all(attrs={"data-sm-menu": True}):
+        if m.name != "ul": F.append(f"component {cid}: data-sm-menu belongs on a <ul>")
+        items = m.find_all("a")
+        if items and not all("c-nav__item" in (x.get("class") or []) for x in items): W_.append(f"component {cid}: the links in data-sm-menu do not use the platform markup (li > a.c-nav__item, submenu div.c-nav__sub > ul; build_preview.py --menu prints it)")
+    for m in r.find_all(attrs={"data-sm-languages": True}):
+        if m.name != "ul": F.append(f"component {cid}: data-sm-languages belongs on a <ul>")
+    return F
+
+# ---------- CMS view: names, themes, hover, repeaters ----------
+BOOTSTRAP = {"btn", "btn-group", "btn-toolbar", "btn-block", "card", "lead", "row", "no-gutters", "container", "container-fluid", "badge", "nav", "navbar",
+             "alert", "table", "col", "close", "jumbotron", "media", "list-group", "list-group-item", "list-unstyled", "list-inline", "list-inline-item",
+             "dropdown", "dropdown-menu", "dropdown-item", "dropdown-toggle", "dropup", "modal", "breadcrumb", "pagination", "page-item", "page-link",
+             "progress", "progress-bar", "spinner-border", "spinner-grow", "toast", "tooltip", "popover", "carousel", "collapse", "collapsing", "fade",
+             "show", "active", "disabled", "img-fluid", "img-thumbnail", "figure", "figure-img", "figure-caption", "small", "mark", "initialism",
+             "blockquote", "blockquote-footer", "display-1", "display-2", "display-3", "display-4", "h1", "h2", "h3", "h4", "h5", "h6",
+             "sr-only", "sr-only-focusable", "visible", "invisible", "clearfix", "embed-responsive", "input-group", "form-group", "form-control",
+             "form-check", "form-row", "form-inline", "custom-select", "custom-control", "border", "rounded", "shadow", "text-truncate", "stretched-link",
+             "fixed-top", "fixed-bottom", "sticky-top", "position-relative", "position-absolute", "w-100", "h-100", "mw-100", "mh-100"}
+BOOTSTRAP_PREFIX = ("btn-", "card-", "col-", "row-cols-", "nav-", "navbar-", "badge-", "alert-", "table-", "bg-", "text-", "d-", "flex-", "justify-content-",
+                    "align-items-", "align-self-", "align-content-", "order-", "offset-", "m-", "mt-", "mb-", "ml-", "mr-", "mx-", "my-", "p-", "pt-", "pb-",
+                    "pl-", "pr-", "px-", "py-", "float-", "border-", "rounded-", "shadow-", "font-weight-", "font-italic", "list-group-", "modal-",
+                    "dropdown-", "carousel-", "custom-", "form-", "input-group-", "embed-responsive-", "position-", "overflow-", "spinner-", "toast-",
+                    "popover-", "tooltip-", "page-", "pagination-", "progress-", "jumbotron-", "media-", "breadcrumb-", "w-", "h-", "align-")
+
+def bootstrap_classes(h):
+    found = set()
+    for cl in re.findall(r'class="([^"]*)"', h):
+        for t in cl.split():
+            if t in BOOTSTRAP or t.startswith(BOOTSTRAP_PREFIX): found.add(t)
+    return sorted(found)
+
+def css_rules(css):
+    """(selector list, declarations) of every rule, also inside @media/@supports."""
+    css = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+    css = re.sub(r"@(-webkit-)?keyframes[^{]*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}", "", css)
+    for m in re.finditer(r"([^{}@;]+)\{([^{}]*)\}", css):
+        decl = {}
+        for d in m.group(2).split(";"):
+            if ":" in d: k, v = d.split(":", 1); decl[k.strip().lower()] = v.strip()
+        yield [x.strip() for x in split_sel(m.group(1)) if x.strip()], decl
+
+def scss_unit_sums(css):
+    """+ or - between numbers with different units outside calc(): the SCSS compiler of Global Classes refuses them."""
+    css = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+    def strip_calc(t):
+        while True:
+            i = t.find("calc(")
+            if i < 0: return t
+            d, j = 0, i + 4
+            for j in range(i + 4, len(t)):
+                d += (t[j] == "(") - (t[j] == ")")
+                if d == 0: break
+            t = t[:i] + "0" + t[j + 1:]
+    bad = []
+    for m in re.finditer(r"([\w-]+)\s*:\s*([^;{}]+)", css):
+        v = strip_calc(m.group(2))
+        for a, ua, op, b, ub in re.findall(r"(-?[\d.]+)([a-z%]+)\s+([+\-])\s+(-?[\d.]+)([a-z%]+)", v):
+            if ua != ub: bad.append(f"{m.group(1)}: {a}{ua} {op} {b}{ub}")
+        if re.search(r"var\([^)]*\)\s+[+\-]\s+[\d.]|[\d.][a-z%]+\s+[+\-]\s+var\(", v): bad.append(f"{m.group(1)}: {m.group(2).strip()[:60]} (var() in a sum outside calc())")
+    return bad
+
+def color_of(v, tokens, depth=0):
+    """First colour in a CSS value → (r, g, b, a) or None; var(--x) through the :root tokens."""
+    if v is None or depth > 5: return None
+    v = v.strip()
+    m = re.search(r"var\(\s*(--[\w-]+)\s*(?:,([^)]*))?\)", v)
+    hexm = re.search(r"#([0-9a-fA-F]{3,8})\b", v); rgbm = re.search(r"rgba?\(([^)]*)\)", v)
+    cands = [(x.start(), k) for x, k in ((m, "var"), (hexm, "hex"), (rgbm, "rgb")) if x]
+    if not cands: return None
+    k = min(cands)[1]
+    if k == "var": return color_of(tokens.get(m.group(1)) or m.group(2), tokens, depth + 1)
+    if k == "hex":
+        h = hexm.group(1)
+        if len(h) in (3, 4): h = "".join(c * 2 for c in h)
+        a = int(h[6:8], 16) / 255 if len(h) == 8 else 1
+        return int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16), a
+    p = [x.strip() for x in re.split(r"[,\s/]+", rgbm.group(1)) if x.strip()]
+    try: return float(p[0]), float(p[1]), float(p[2]), (float(p[3].rstrip("%")) / (100 if p[3].endswith("%") else 1)) if len(p) > 3 else 1
+    except Exception: return None
+
+def luminance(c):
+    f = lambda x: (x / 255) / 12.92 if x / 255 <= .03928 else ((x / 255 + .055) / 1.055) ** 2.4
+    return .2126 * f(c[0]) + .7152 * f(c[1]) + .0722 * f(c[2])
+
+def bg_kind(decl, tokens):
+    """'dark', 'light' or None for the background of a rule (dark = luminance < .3, at least half opaque)."""
+    for k in ("background-color", "background"):
+        if k in decl:
+            c = color_of(decl[k], tokens)
+            if c and c[3] >= .5: return "dark" if luminance(c) < .3 else "light"
+    return None
+
+def theme_checks(pkg, comps, tokens_root, W):
+    """a dark or coloured surface with light text needs data-theme="dark" (the platform colours headings, text and buttons
+    per theme; the page is light), a light surface inside a dark one data-theme="light"."""
+    bcp = os.path.join(pkg, "base.css"); page = None
+    if os.path.exists(bcp):
+        for sels, decl in css_rules(open(bcp, encoding="utf-8").read()):
+            if any(x in ("body", "html") for x in sels):
+                page = bg_kind(decl, tokens_root) or page
+    for cid, c in comps.items():
+        cdir = os.path.join(pkg, "components", cid)
+        hp, cp = os.path.join(cdir, "component.html"), os.path.join(cdir, "component.css")
+        if not (os.path.exists(hp) and os.path.exists(cp)): continue
+        soup = BeautifulSoup(open(hp, encoding="utf-8").read(), "html.parser"); root = soup.find(True)
+        own = {}
+        for sels, decl in css_rules(open(cp, encoding="utf-8").read()):
+            kind = bg_kind(decl, tokens_root)
+            if not kind: continue
+            for sel in sels:
+                if "::" in sel or re.search(r":(hover|focus|active|focus-visible|focus-within|checked)", sel): continue
+                try: els = soup.select(re.sub(r":(not|is|where|has)\(.*?\)", "", sel))
+                except Exception: continue
+                for el in els: own.setdefault(id(el), (el, kind))
+        if id(root) not in own and page: own[id(root)] = (root, page)
+        for el, kind in own.values():
+            if el.name in ("a", "button") or el.find_parent(["a", "button"]): continue  # buttons/links colour themselves
+            if el.name == "svg" or not el.get_text(strip=True): continue  # only surfaces with text: the theme colours headings, text and buttons
+            anc = el if el.has_attr("data-theme") else el.find_parent(attrs={"data-theme": True})
+            theme = anc["data-theme"] if anc is not None and anc.has_attr("data-theme") else None
+            if theme is None:
+                par = el.find_parent()
+                while par is not None and id(par) not in own: par = par.find_parent()
+                inherited = own[id(par)][1] if par is not None else "light"
+                theme = "dark" if inherited == "dark" and kind == "dark" and par is not None and par.has_attr("data-theme") else None
+            want = "dark" if kind == "dark" else None
+            if kind == "dark" and theme != "dark":
+                W.append(f"component {cid}: dark or coloured background on <{el.name}{' class=' + '.'.join(el.get('class', [])) if el.get('class') else ''}> without data-theme=\"dark\" – the platform colours headings/text/buttons for a light page")
+            if kind == "light" and theme == "dark" and not el.has_attr("data-theme"):
+                W.append(f"component {cid}: light background on <{el.name}{' class=' + '.'.join(el.get('class', [])) if el.get('class') else ''}> inside data-theme=\"dark\" – add data-theme=\"light\"")
+
+def hover_checks(where, css, html_all, W):
+    """a :hover/:focus(-visible) rule of a link or button sets color and text-decoration itself
+    (normalize.css underlines a:hover, Bootstrap colours .btn:hover in the CMS view)."""
+    soup = BeautifulSoup(html_all, "html.parser") if html_all else None
+    props = {}  # several rules for the same hover selector (e.g. a transform in a media query) count together
+    for sels, decl in css_rules(css):
+        for sel in sels: props.setdefault(re.sub(r"\s+", " ", sel), set()).update(decl)
+    done = set()
+    for sels, decl in css_rules(css):
+        for sel in sels:
+            last = re.split(r"\s+|>|\+|~", sel.strip())[-1]
+            if not re.search(r":(hover|focus-visible|focus)\b", last) or "::" in last: continue
+            base = re.sub(r":(hover|focus-visible|focus|focus-within)\b", "", sel)
+            base = re.sub(r":(not|is|where|has)\(.*?\)", "", base).strip()
+            is_link = bool(re.search(r"(^|[\s>+~])(a|button)(?=$|[.:\[#])", re.split(r"\s+|>|\+|~", base)[-1]))
+            if not is_link and soup is not None:
+                try: is_link = any(e.name in ("a", "button") for e in soup.select(base))
+                except Exception: pass
+            if not is_link: continue
+            key = re.sub(r"\s+", " ", sel)
+            if key in done: continue
+            done.add(key); allp = props.get(key, set())
+            miss = [k for k in ("color", "text-decoration") if k not in allp and not (k == "text-decoration" and "text-decoration-line" in allp)]
+            if miss: W.append(f"{where}: {sel} sets no {' and no '.join(miss)} – normalize.css (a:hover underline) or Bootstrap in the CMS view win")
+
+def item_signature(it):
+    """Markup of a repeater item without the values: tags, classes, field names, attribute names."""
+    sig = []
+    def walk(el):
+        sig.append((el.name, " ".join(sorted(el.get("class", []))), el.get("data-sm-field"), el.get("data-sm-repeater"),
+                    tuple(sorted(a for a in el.attrs if a not in ("class", "data-sm-field", "data-sm-repeater")))))
+        if el.has_attr("data-sm-field"): return          # the content of a field is its value
+        for k in el.find_all(True, recursive=False): walk(k)
+    walk(it)
+    return sig
+
+def repeater_rules(c, h):
+    """every row of a repeater gets the markup of the FIRST item in the platform."""
+    F = []; cid = c["id"]
+    for rep_ in BeautifulSoup(h, "html.parser").find_all(attrs={"data-sm-repeater": True}):
+        its = rep_.find_all(attrs={"data-sm-item": True}, recursive=False) or rep_.find_all(attrs={"data-sm-item": True})
+        for it in its:
+            if it.has_attr("style") or any(x.has_attr("style") and not x.find_parent(attrs={"data-sm-field": True}) for x in it.find_all(True)):
+                F.append(f"component {cid}: repeater '{rep_['data-sm-repeater']}': inline style in an item – every row gets the markup of the first item; use :nth-child() in CSS/JS for an index"); break
+        if len(its) < 2: continue
+        first = item_signature(its[0]); f0 = {x[2] for x in first if x[2]}
+        for i, it in enumerate(its[1:], 2):
+            sg = item_signature(it)
+            if sg != first:
+                extra = sorted({x[2] for x in sg if x[2]} - f0)
+                F.append(f"component {cid}: repeater '{rep_['data-sm-repeater']}': item {i} has other markup than item 1" + (f" (fields {', '.join(extra)} not in item 1)" if extra else "") + " – all items the same markup, item 1 with every field (an optional field empty, hidden with :empty)")
+                break
+    return F
+
+def heading_colour(cid, h, css, W):
+    """a component (or a surface in it) that sets its own text colour without data-theme also colours its headings;
+    otherwise the platform colours h1–h6 for the theme around it (light)."""
+    soup = BeautifulSoup(h, "html.parser"); root = soup.find(True)
+    if root is None or root.has_attr("data-theme"): return
+    coloured, head_ok = [], set()
+    for sels, decl in css_rules(css):
+        col = decl.get("color", "")
+        for sel in sels:
+            if "::" in sel or re.search(r":(hover|focus|active|focus-visible|focus-within)", sel): continue
+            try: els = soup.select(re.sub(r":(not|has)\(.*?\)", "", sel))
+            except Exception: continue
+            for el in els:
+                if col and re.match(r"h[1-6]$", el.name): head_ok.add(id(el))
+                elif col and col not in ("inherit", "currentColor", "currentcolor") and not el.find_parent(attrs={"data-theme": True}) and not el.has_attr("data-theme"): coloured.append(el)
+    miss = []
+    for el in coloured:
+        for hd in el.find_all(re.compile(r"^h[1-6]$")) + ([el] if re.match(r"h[1-6]$", el.name) else []):
+            if id(hd) not in head_ok and not hd.find_parent(attrs={"data-theme": True}): miss.append(hd)
+    if miss:
+        names = sorted({f"{x.name}{'.' + '.'.join(x.get('class', [])) if x.get('class') else ''}" for x in miss})
+        W.append(f"component {cid}: sets its own text colour without data-theme, but not the colour of {', '.join(names)} – the platform colours headings for the light theme; add e.g. [data-sm-comp=\"{cid}\"] :is(h2,h3){{color:inherit}} or data-theme")
+
+def field_meta(c, blocks):
+    """label / help / row_label per field, block_labels per component."""
+    F = []; cid = c["id"]
+    def one(d, where):
+        if "label" in d and not (isinstance(d["label"], str) and 0 < len(d["label"]) <= 100): F.append(f"component {cid}: {where}.label must be one string (≤ 100 characters, primary language)")
+        if "help" in d:
+            if d.get("type") == "repeater": F.append(f"component {cid}: {where}: no help on a repeater")
+            elif not (isinstance(d["help"], str) and len(d["help"]) <= 300): F.append(f"component {cid}: {where}.help must be a string ≤ 300 characters")
+        if "row_label" in d:
+            if d.get("type") != "repeater": F.append(f"component {cid}: {where}: row_label only on a repeater")
+            elif not (isinstance(d["row_label"], str) and len(d["row_label"]) <= 100): F.append(f"component {cid}: {where}.row_label must be a string ≤ 100 characters")
+            else:
+                subs = {x["name"] for x in d.get("fields", [])}
+                for k in re.findall(r"\{(\w+)\}", d["row_label"]):
+                    if k not in subs: F.append(f"component {cid}: {where}.row_label uses {{{k}}}, not a field of the item")
+    for d in c.get("fields", []):
+        one(d, d["name"])
+        for sd in d.get("fields", []) if d.get("type") == "repeater" else []: one(sd, f"{d['name']}.{sd['name']}")
+    bl = c.get("block_labels")
+    if bl is not None:
+        if not isinstance(bl, dict): F.append(f"component {cid}: block_labels must be an object {{block: label}}")
+        else:
+            for k, v in bl.items():
+                if k not in blocks: F.append(f"component {cid}: block_labels.{k} is not a data-sm-block of the root")
+                if not (isinstance(v, str) and v): F.append(f"component {cid}: block_labels.{k} must be a string")
+    return F
+
+def unscoped_selectors(css, cid, rid):
+    """Selectors in component.css that do not start with the component root (#<root id> or [data-sm-comp="<id>"]).
+    The platform scopes component CSS on .s-comp<id>, so rules on html/body or other components break."""
+    css = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+    css = re.sub(r"@(-webkit-)?keyframes[^{]*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}", "", css)
+    bad = []
+    for m in re.finditer(r"([^{}@;]+)\{[^{}]*\}", css):
+        for sel in split_sel(m.group(1)):
+            sel = sel.strip()
+            if not sel or sel in ("from", "to") or re.fullmatch(r"[\d.]+%", sel): continue
+            if sel.startswith((f'[data-sm-comp="{cid}"]', f"[data-sm-comp={cid}]")): continue
+            bad.append(sel)
+    return bad
+
+def stylesheet_roles(pkg, st, F, W, ok):
+    """Roles for the platform: palette, editor, surface, editor_defaults, fonts[].use, breakpoints,
+    max 10 #RRGGBB colours (each becomes a palette family), values equal to :root of base.css. Returns {token: colour}."""
+    cols = st.get("colors") or []
+    tokens = {c.get("token"): c for c in cols if isinstance(c, dict)}
+    for c in cols:
+        if not isinstance(c, dict) or not str(c.get("token", "")).startswith("--"): F.append(f"stylesheet.json colors: token must start with -- ({c})"); continue
+        for k in ("name", "value"):
+            if not c.get(k): F.append(f"stylesheet.json colour {c['token']}: '{k}' is missing")
+    fam = {}
+    for c in tokens.values():
+        pal = c.get("palette")
+        if pal is None: continue
+        if not (isinstance(pal, str) and re.fullmatch(r"[a-z]+", pal)): F.append(f"stylesheet.json colour {c['token']}: palette '{pal}' (a-z)"); continue
+        if pal in fam: F.append(f"stylesheet.json: palette family '{pal}' used by {fam[pal]} and {c['token']} (one colour per family)")
+        fam[pal] = c["token"]
+        if not re.fullmatch(r"#[0-9a-fA-F]{6}", str(c.get("value", ""))): F.append(f"stylesheet.json colour {c['token']}: a palette colour needs a #RRGGBB value")
+    if fam and not {"primary", "secondary"} <= set(fam): F.append("stylesheet.json: with palette roles both primary and secondary are required")
+    surf = {}
+    for c in tokens.values():
+        e = c.get("editor")
+        if e is not None:
+            vals = e if isinstance(e, list) else [e]
+            if not vals or any(v not in ("light", "dark") for v in vals): F.append(f"stylesheet.json colour {c['token']}: editor must be light, dark or a list of them")
+        sf = c.get("surface")
+        if sf is not None:
+            for v in (sf if isinstance(sf, list) else [sf]):
+                if v not in ("light", "dark"): F.append(f"stylesheet.json colour {c['token']}: surface must be light or dark")
+                elif v in surf: F.append(f"stylesheet.json: surface {v} on {surf[v]} and {c['token']} (one colour per side)")
+                else: surf[v] = c["token"]
+    if surf and not fam: F.append("stylesheet.json: surface needs palette roles (primary/secondary)")
+    ed = st.get("editor_defaults")
+    if ed is not None:
+        if not isinstance(ed, dict): F.append("stylesheet.json: editor_defaults must be an object {light, dark}")
+        else:
+            for env, v in ed.items():
+                if env not in ("light", "dark") or not isinstance(v, dict): F.append(f"stylesheet.json: editor_defaults.{env} (light/dark with text and background)"); continue
+                for k, t in v.items():
+                    if k not in ("text", "background"): F.append(f"stylesheet.json: editor_defaults.{env}.{k} (text/background)")
+                    elif t not in tokens: F.append(f"stylesheet.json: editor_defaults.{env}.{k} = {t} is not a token in colors[]")
+    uses = {}
+    for f in st.get("fonts") or []:
+        u = f.get("use") if isinstance(f, dict) else None
+        if u is None: continue
+        if u not in ("heading", "body", "accent"): F.append(f"stylesheet.json font {f.get('family')}: use must be heading, body or accent")
+        elif u in uses: W.append(f"stylesheet.json: two fonts with use {u} ({uses[u]}, {f.get('family')})")
+        else: uses[u] = f.get("family")
+    if uses and not {"heading", "body"} <= set(uses): W.append("stylesheet.json: fonts[].use without heading and body: the import reads scale.h1/body for the missing one")
+    bp = st.get("breakpoints")
+    if bp is not None and not (isinstance(bp, dict) and all(isinstance(v, (int, float)) for v in bp.values())): F.append("stylesheet.json: breakpoints must be {name: px number}")
+    hexes = [c["token"] for c in tokens.values() if re.fullmatch(r"#[0-9a-fA-F]{6}", str(c.get("value", "")))]
+    if len(hexes) > 10: W.append(f"stylesheet.json: {len(hexes)} colours with #RRGGBB (every colour becomes a palette family; max 10, the important ones first): {', '.join(hexes[10:])} come last")
+    others = [c["token"] for c in tokens.values() if c.get("value") and not re.fullmatch(r"#[0-9a-fA-F]{6}", str(c["value"]))]
+    if others: W.append(f"stylesheet.json: colours without a #RRGGBB value do not become a palette family: {', '.join(others)}")
+    if not fam: W.append("stylesheet.json: no palette roles (primary/secondary): the platform AI has to guess the palette")
+    bc = os.path.join(pkg, st.get("base_css") or "base.css")
+    if os.path.exists(bc) and re.search(r"@import\b", open(bc, encoding="utf-8").read()): F.append("base.css: no @import (fonts come from stylesheet.json → fonts_source; the rest goes to the platform's global classes)")
+    if os.path.exists(bc):
+        root = " ".join(re.findall(r":root\s*\{([^}]*)\}", open(bc, encoding="utf-8").read()))
+        vals = {m.group(1): m.group(2).strip() for m in re.finditer(r"(--[\w-]+)\s*:\s*([^;]+);", root)}
+        for t, c in tokens.items():
+            if t not in vals: W.append(f"stylesheet.json colour {t}: not in :root of base.css")
+            elif str(c.get("value", "")).lower() != vals[t].lower(): F.append(f"stylesheet.json colour {t}: {c.get('value')} ≠ base.css {vals[t]}")
+    ok.append(f"stylesheet: {len(tokens)} colours ({len(fam)} palette roles, {sum(1 for c in tokens.values() if c.get('editor'))} editor, {len(surf)} surface), {len(uses)} font roles")
+    return tokens
+
+def main(pkg):
+    F, W, ok = [], [], []
+    def J(rel):
+        try: return json.load(open(os.path.join(pkg, rel), encoding="utf-8"))
+        except Exception as e: F.append(f"JSON invalid or missing: {rel}: {e}"); return None
+    alljson = glob.glob(os.path.join(pkg, "**", "*.json"), recursive=True)
+    for p in alljson: J(os.path.relpath(p, pkg))
+    ok.append(f"{len(alljson)} JSON files read")
+    for f in REQUIRED_FILES:
+        if not os.path.exists(os.path.join(pkg, f)): F.append(f"{f} is missing")
+    for root, dirs, files in os.walk(pkg):
+        for n in dirs + files:
+            rel = os.path.relpath(os.path.join(root, n), pkg).replace(os.sep, "/")
+            if not re.fullmatch(r"[A-Za-z0-9._-]+", n): F.append(f"file name '{rel}': only A-Z a-z 0-9 . _ - (no spaces or accents: the import skips such files)")
+    for d in os.listdir(pkg):
+        if os.path.isdir(os.path.join(pkg, d)) and d not in SYSTEM_DIRS: F.append(f"unknown folder in the root: {d}/ (system names: {', '.join(sorted(SYSTEM_DIRS))})")
+    sm, media_l, st = J("sm-package.json"), J("media.json"), J("stylesheet.json")
+    if not (sm and media_l is not None and st): return report(F, W, ok)
+    missing = [k for k in ("spec", "client", "mode", "level", "languages", "layout", "pages", "menu", "albums", "integrations", "libraries") if k not in sm]
+    for k in missing: F.append(f"sm-package.json lacks '{k}'")
+    if missing: return report(F, W, ok)
+    if sm.get("spec") != "sm-package/2": W.append(f"spec is {sm.get('spec')}; this script checks sm-package/2")
+    for k in ("name", "slug"):
+        if not sm["client"].get(k): F.append(f"client.{k} is missing")
+    if sm["client"].get("slug") and not re.fullmatch(r"[a-z0-9-]+", sm["client"]["slug"]): F.append("client.slug (a-z0-9-)")
+    if sm.get("level") not in ("standard", "premium"): F.append("level must be standard or premium")
+    if sm.get("mode") not in ("move-and-improve", "build"): F.append("mode must be move-and-improve or build")
+    if sum(1 for l in sm["languages"] if l.get("primary")) != 1: F.append("exactly one language with primary: true")
+    for i in sm["integrations"]:
+        if i.get("type") not in ("embed", "link"): F.append(f"integration {i.get('name')}: type must be embed or link")
+        if i.get("type") == "embed":
+            pl = i.get("placement", "")
+            if not (pl == "footer" or pl.startswith("component:") or pl.startswith("page:")): F.append(f"integration {i['name']}: invalid placement ({pl})")
+            if not i.get("code"): F.append(f"integration {i['name']}: code is missing")
+    for k in ("colors", "fonts", "fonts_source", "scale", "buttons", "base_css", "base_js"):
+        if k not in st: F.append(f"stylesheet.json lacks '{k}'")
+    if isinstance(st.get("fonts_source"), str): W.append("stylesheet.json → fonts_source is a string; use an object {\"type\": \"google\", \"url\": \"…\"}")
+    tokens = stylesheet_roles(pkg, st, F, W, ok)
+    media = {m.get("id"): m for m in media_l}; albums = {a["slug"] for a in sm["albums"]}
+    if len(media) != len(media_l): F.append("media.json: duplicate ids")
+    urls = {}
+    for m in media_l:
+        miss = [k for k in ("id", "album", "type", "alt", "origin", "used_in") if k not in m]
+        if miss: F.append(f"media {m.get('id')}: lacks {', '.join(miss)}"); continue
+        if m["album"] not in albums: F.append(f"media {m['id']}: album '{m['album']}' is not in sm-package.json → albums")
+        if not m["id"].startswith(m["album"] + "/"): F.append(f"media {m['id']}: id does not start with its album")
+        if m["type"] not in MEDIA_TYPES: F.append(f"media {m['id']}: type {m['type']} (image, icon, video, audio or file)")
+        if not (m.get("url") or m.get("file")): F.append(f"media {m['id']}: neither url nor file")
+        if m.get("url"):
+            if m["url"] in urls: W.append(f"media {m['id']}: same url as {urls[m['url']]} – the import keeps one image in the library for both")
+            urls.setdefault(m["url"], m["id"])
+        if m.get("source_url") and not m.get("file"): W.append(f"media {m['id']}: source_url only goes with file (the original that was downloaded and made smaller)")
+        for p in [m.get("file"), m.get("generation"), *(m.get("variants") or {}).values()]:
+            if p and not os.path.exists(os.path.join(pkg, p)): F.append(f"media {m['id']}: file missing: {p}")
+        if m["origin"] not in ("original", "generated", "client"): F.append(f"media {m['id']}: invalid origin")
+        fp = os.path.join(pkg, m["file"]) if m.get("file") else None
+        size = os.path.getsize(fp) if fp and os.path.exists(fp) else None
+        ext = (m.get("format") or os.path.splitext(m.get("file") or m.get("url") or "")[1].lstrip(".").split("?")[0]).lower()
+        if m["type"] in TYPE_EXT and ext and ext not in TYPE_EXT[m["type"]]: F.append(f"media {m['id']}: format {ext} does not fit type {m['type']} ({', '.join(sorted(TYPE_EXT[m['type']]))})")
+        if m["type"] == "video":
+            if not m.get("poster"): F.append(f"media {m['id']}: video without poster")
+            if size and size > VIDEO_MAX_BYTES: F.append(f"media {m['id']}: video larger than 100 MB")
+        if m["type"] in ("audio", "file") and size and size > DOC_MAX_BYTES: F.append(f"media {m['id']}: {m['type']} larger than 30 MB")
+        if m["type"] in ("image", "icon"):
+            w, h = m.get("width"), m.get("height")
+            if fp and size and Image and ext != "svg":
+                try:
+                    with Image.open(fp) as im: rw, rh = im.size
+                    if (w, h) != (rw, rh): W.append(f"media {m['id']}: width/height {w}×{h} in media.json, the file is {rw}×{rh}")
+                    w, h = rw, rh
+                except Exception as e: F.append(f"media {m['id']}: image cannot be read: {e}")
+            if size and size > IMG_MAX_BYTES: F.append(f"media {m['id']}: image larger than 10 MB – download it, make it max. 1920 px wide and deliver it as file")
+            if w and h and ext != "svg":
+                if max(w, h) > IMG_MAX_SIDE or w * h > IMG_MAX_MP:
+                    F.append(f"media {m['id']}: image {w}×{h} px ({w*h/1e6:.1f} MP) too large for the platform (longest side ≤ {IMG_MAX_SIDE} px, ≤ 25 megapixel) – download it, make it max. 1920 px wide and deliver it as file in media/{m['album']}/ with source_url")
+            elif m.get("url") and ext != "svg": W.append(f"media {m['id']}: width/height unknown – the size limits (≤ {IMG_MAX_SIDE} px, ≤ 25 MP) cannot be checked")
+        if not m["used_in"]: W.append(f"media {m['id']}: not used (still imported into its album)")
+    # site logo and favicon
+    site = sm.get("site")
+    if site is None:
+        W.append("sm-package.json lacks site {logo, favicon}: the import falls back to used_in site:logo / sitewide/favicon")
+    elif not isinstance(site, dict): F.append("sm-package.json → site must be an object {logo, favicon}")
+    else:
+        for k in site:
+            if k not in ("logo", "favicon", "theme"): F.append(f"sm-package.json → site.{k} (only logo, favicon and theme)")
+        if "theme" in site and site["theme"] not in ("light", "dark"): F.append(f"sm-package.json → site.theme must be light or dark")
+        for k in ("logo", "favicon"):
+            v = site.get(k)
+            if v is None: W.append(f"sm-package.json → site.{k} is missing"); continue
+            if not (isinstance(v, str) and v.startswith("media:") and v[6:] in media): F.append(f"sm-package.json → site.{k} = {v}: must be media:<id> of media.json"); continue
+            it = media[v[6:]]
+            if it["type"] not in ("image", "icon"): F.append(f"sm-package.json → site.{k}: {v} is not an image")
+            if k == "logo":
+                fmt = (it.get("format") or os.path.splitext(it.get("file") or it.get("url") or "")[1].lstrip(".")).lower()
+                if fmt != "svg" and (it.get("width") or 0) > LOGO_MAX_W * 1.2: W.append(f"site logo {v}: {it.get('width')} px wide – a logo is best svg, otherwise png of max. ±{LOGO_MAX_W} px")
+            if k == "favicon":
+                if it.get("width") and it.get("height") and it["width"] != it["height"]: W.append(f"favicon {v}: not square ({it['width']}×{it['height']})")
+                if (it.get("width") or 512) < 512: W.append(f"favicon {v}: smaller than 512 px (guideline png 512)")
+        ok.append(f"site: logo {site.get('logo')}, favicon {site.get('favicon')}")
+    ok.append(f"{len(media)} media items, {len(albums)} albums")
+    refs = set()
+    for p in alljson: refs |= set(re.findall(r'"media:([^"]+)"', open(p, encoding="utf-8").read()))
+    for r in sorted(refs):
+        if r not in media: F.append(f"media:{r} does not exist in media.json")
+    ok.append(f"{len(refs)} distinct media: references checked")
+    for l in sm["languages"]:
+        for k in ("code", "locale", "name", "folder"):
+            if not l.get(k): F.append(f"language {l.get('code')}: '{k}' is missing")
+        if l.get("folder") and not re.fullmatch(r"[a-z0-9-]+", l["folder"]): F.append(f"language {l.get('code')}: folder '{l['folder']}' (a-z0-9-)")
+    codes = {l["code"] for l in sm["languages"]}
+    def text_ok(v):  # a string or an object per language code
+        return isinstance(v, str) and v.strip() or (isinstance(v, dict) and v and set(v) <= codes and all(isinstance(x, str) and x.strip() for x in v.values()))
+    def tlen(v): return max(len(x) for x in (v.values() if isinstance(v, dict) else [v]))
+    nmeta = 0
+    for p in sm["pages"]:
+        m = p.get("meta"); w = f"page {p.get('slug')}"
+        if not isinstance(m, dict): F.append(f"{w}: meta is missing (required for every page, placeholders too)"); continue
+        nmeta += 1
+        for k in ("title", "description", "og_title", "og_description"):
+            if not text_ok(m.get(k)): F.append(f"{w}: meta.{k} is missing or empty")
+        if text_ok(m.get("title")) and tlen(m["title"]) > 65: W.append(f"{w}: meta.title {tlen(m['title'])} characters (guideline ≤ 65)")
+        if text_ok(m.get("description")) and tlen(m["description"]) > 160: W.append(f"{w}: meta.description {tlen(m['description'])} characters (guideline ≤ 160)")
+        og = m.get("og_image")
+        if not (isinstance(og, str) and og.startswith("media:")): F.append(f"{w}: meta.og_image must be media:<id>")
+        elif og[6:] not in media: F.append(f"{w}: meta.og_image {og} does not exist in media.json")
+        elif media[og[6:]]["type"] != "image": F.append(f"{w}: meta.og_image is not an image")
+        elif (media[og[6:]].get("width") or 1200) < 1200: W.append(f"{w}: og_image {og} narrower than 1200 px")
+        sd = m.get("structured_data")
+        if sd is not None:
+            for it in (sd if isinstance(sd, list) else [sd]):
+                if not isinstance(it, dict) or "@type" not in it: F.append(f"{w}: structured_data must be a JSON-LD object with @type")
+                elif "@context" not in it: F.append(f"{w}: structured_data lacks @context")
+            if "<script" in json.dumps(sd).lower(): F.append(f"{w}: structured_data without a <script> tag")
+            for r in re.findall(r'"media:([^"]+)"', json.dumps(sd)):
+                if r not in media: F.append(f"{w}: structured_data refers to unknown media:{r}")
+        for k in ("noindex", "nofollow"):
+            if k in m and not isinstance(m[k], bool): F.append(f"{w}: meta.{k} must be true/false")
+        if "canonical" in m and not (m["canonical"] == "self" or str(m["canonical"]).startswith("http")): F.append(f"{w}: meta.canonical must be self or a URL")
+        if p.get("type") not in (None, "collection"): F.append(f"{w}: type {p.get('type')}")
+        if p.get("type") == "collection" and not p.get("collection"): F.append(f"{w}: type collection without 'collection'")
+    ok.append(f"meta (SEO/OG) of {nmeta}/{len(sm['pages'])} pages checked")
+    slugs = [p.get("slug") for p in sm["pages"]]
+    if len(slugs) != len(set(slugs)): F.append("duplicate page slugs")
+    for p in sm["pages"]:
+        if p.get("status") not in ("built", "placeholder"): F.append(f"page {p.get('slug')}: status {p.get('status')}")
+        if p.get("status") == "built" and not os.path.exists(os.path.join(pkg, p.get("file", "-"))): F.append(f"page {p['slug']}: file is missing")
+        if p.get("old_url") is not None and not isinstance(p["old_url"], str): F.append(f"page {p['slug']}: old_url must be one string (one redirect per page)")
+    primary = next((l["code"] for l in sm["languages"] if l.get("primary")), "")
+    for p in sm["pages"]:  # optional slugs per other language
+        if "slugs" in p:
+            ps = p["slugs"]
+            if not isinstance(ps, dict): F.append(f"page {p.get('slug')}: slugs must be an object per language code"); continue
+            for code, s in ps.items():
+                if code not in codes or code == primary: F.append(f"page {p.get('slug')}: slugs.{code} is not another language of languages")
+                elif not (isinstance(s, str) and re.fullmatch(r"[a-z0-9-]+", s)): F.append(f"page {p.get('slug')}: slugs.{code} (a-z0-9-, without the main item)")
+    anchors = []
+    in_menu = {}  # page slug -> where (every page only once in the whole menu)
+    home = sm["pages"][0].get("slug") if sm["pages"] else None
+    def lbl(m):
+        v = m.get("label")
+        return v.get(primary) or next(iter(v.values()), "") if isinstance(v, dict) and v else v
+    def menu_items(items, level=0):
+        for m in items:
+            name = lbl(m)
+            if "label" in m and not text_ok(m["label"]): F.append(f"menu '{name}': label must be a text or an object per language code of languages")
+            kinds = [k for k in ("page", "url", "anchor") if k in m]
+            if not kinds and m.get("children") and level == 0:
+                if not text_ok(m.get("label")): F.append("menu: a main item without page needs a label")
+            elif len(kinds) != 1: F.append(f"menu '{name}': exactly one of page/url/anchor (a main item without its own page: only label + children)")
+            if "page" in m:
+                if m["page"] not in slugs: F.append(f"menu '{name}': page {m['page']} does not exist")
+                elif m["page"] in in_menu: F.append(f"menu '{name}': page {m['page']} is already in the menu ({in_menu[m['page']]}); every page only once – a main item whose page is also a child is written as only label + children")
+                else: in_menu[m["page"]] = f"'{name}'"
+                if level >= 1 and m["page"] == home: F.append(f"menu '{name}': the home page can not be a subpage")
+            if "anchor" in m:
+                anchors.append(m["anchor"])
+                if not re.fullmatch(r"[a-z0-9-]+", m["anchor"]): F.append(f"menu '{name}': anchor (a-z0-9-)")
+            if m.get("children"):
+                if level >= 1: F.append(f"menu '{name}': submenus only one level deep")
+                menu_items(m["children"], level + 1)
+    menu_items(sm["menu"])
+    comps = {}; all_html = ""
+    for cj in glob.glob(os.path.join(pkg, "components", "*", "component.json")):
+        c = json.load(open(cj, encoding="utf-8")); cdir = os.path.dirname(cj); comps[c["id"]] = c
+        if os.path.basename(cdir) != c["id"]: F.append(f"component {c['id']}: folder has a different name")
+        if not re.fullmatch(r"[a-z0-9-]+", c["id"]): F.append(f"component {c['id']}: id (a-z0-9-)")
+        if c.get("type") not in ("header", "content", "footer"): F.append(f"component {c['id']}: type must be header/content/footer")
+        for k, f in c.get("files", {}).items():
+            pth = os.path.join(cdir, f)
+            if not os.path.exists(pth): F.append(f"component {c['id']}: {f} is missing")
+            elif os.path.getsize(pth) > MAX_BYTES: F.append(f"component {c['id']}: {f} larger than 60 000 bytes")
+        if set(c.get("files", {})) - {"html", "css", "js"}: F.append(f"component {c['id']}: files may only contain html, css, js")
+        if c.get("over_hero") and c["type"] != "header": F.append(f"component {c['id']}: over_hero only on a header")
+        if "sitewide" in c: F.append(f"component {c['id']}: remove 'sitewide' – header/footer are layout components in sm-package.json → layout")
+        hp = os.path.join(cdir, "component.html")
+        if not os.path.exists(hp): F.append(f"component {c['id']}: component.html is missing"); continue
+        h = open(hp, encoding="utf-8").read(); all_html += h
+        F.extend(html_rules(c, h, W))
+        F.extend(repeater_rules(c, h))
+        cpp = os.path.join(cdir, c.get("files", {}).get("css", "component.css"))
+        if os.path.exists(cpp): heading_colour(c["id"], h, open(cpp, encoding="utf-8").read(), W)
+        if len(c.get("name", "")) > 30: W.append(f"component {c['id']}: name '{c['name']}' is {len(c['name'])} characters – the name in the CMS component list is short (≤ ±30, e.g. \"Header\", \"Diensten\"); the explanation goes in description")
+        bs = bootstrap_classes(h)
+        if bs: F.append(f"component {c['id']}: class(es) {', '.join(bs)} also exist in Bootstrap 4 (loaded in the CMS view) – use own names, e.g. .button, .service-card, .intro")
+        root_el = BeautifulSoup(h, "html.parser").find(True)
+        blocks_html = {k.get("data-sm-block") for k in root_el.find_all(True, recursive=False)} if root_el else set()
+        F.extend(field_meta(c, blocks_html))
+        cp = os.path.join(cdir, c.get("files", {}).get("css", "component.css"))
+        if os.path.exists(cp):
+            root_el = BeautifulSoup(h, "html.parser").find(True)
+            bad = unscoped_selectors(open(cp, encoding="utf-8").read(), c["id"], root_el.get("id") if root_el else None)
+            ids_ = id_selectors(open(cp, encoding="utf-8").read())
+            if ids_: F.append(f"component {c['id']}: CSS selects on an id ({', '.join(ids_[:3])}{' …' if len(ids_) > 3 else ''}) – select with [data-sm-comp=\"{c['id']}\"] and classes only")
+            if "data-sm-menu" in h and re.search(r"li\s*(>\s*)?ul|li:has\(\s*>\s*ul", open(cp, encoding="utf-8").read()) and "c-nav__sub" not in open(cp, encoding="utf-8").read():
+                W.append(f"component {c['id']}: the menu CSS styles li > ul; the platform menu has div.c-nav__sub > ul")
+            if bad: W.append(f"component {c['id']}: CSS not scoped on the component root ({', '.join(bad[:4])}{' …' if len(bad) > 4 else ''}) – the platform scopes component CSS, so move page-wide rules (html/body states) to base.css")
+        for d in c.get("fields", []):
+            if d["type"] not in FIELD_TYPES: F.append(f"component {c['id']}: field type {d['type']}")
+            if d["type"] == "repeater":
+                if f'data-sm-repeater="{d["name"]}"' not in h: F.append(f"component {c['id']}: repeater {d['name']} is not in the HTML")
+            elif f'data-sm-field="{d["name"]}"' not in h: F.append(f"component {c['id']}: field {d['name']} is not in the HTML (run extract_fields.py)")
+            if d.get("album") and d["album"] not in albums: F.append(f"component {c['id']}: unknown album {d['album']}")
+        e = c.get("effect")
+        if e:
+            if not os.path.exists(os.path.join(pkg, e.get("script", "-"))): F.append(f"component {c['id']}: effect {e.get('script')} is missing")
+            if f'data-sm-effect="{e["name"]}"' not in h: F.append(f"component {c['id']}: data-sm-effect=\"{e['name']}\" is missing in the HTML")
+            if e["name"] not in sm.get("effects", []): W.append(f"effect {e['name']} not listed in sm-package.json → effects")
+            if e.get("level") == "premium" and sm["level"] == "standard": F.append(f"component {c['id']}: premium effect in a standard package")
+            if not (e.get("poster") or e.get("fallback")): F.append(f"component {c['id']}: effect without poster/fallback")
+        elif "data-sm-effect" in h: F.append(f"component {c['id']}: data-sm-effect in the HTML but no effect in component.json")
+        for lib in c.get("libraries", []):
+            if not isinstance(lib, str) or "://" in lib or lib.endswith(".js"): F.append(f"component {c['id']}: library '{lib}' must be a name from the SiteManager catalogue, not a URL")
+        for i in c.get("integrations", []):
+            x = next((x for x in sm["integrations"] if x["name"] == i), None)
+            if not x: F.append(f"component {c['id']}: unknown integration {i}"); continue
+            if x.get("type") == "embed" and f'data-sm-integration="{i}"' not in h: F.append(f"component {c['id']}: embed field for integration {i} is missing")
+            if x.get("type") == "link" and x.get("url") and x["url"].replace("&", "&amp;") not in h and x["url"] not in h: W.append(f"component {c['id']}: link integration {i}: its url does not occur in the HTML")
+    tokens_root = {}
+    bcp0 = os.path.join(pkg, st.get("base_css") or "base.css")
+    if os.path.exists(bcp0):
+        rt = " ".join(re.findall(r":root\s*\{([^}]*)\}", open(bcp0, encoding="utf-8").read()))
+        tokens_root = {m.group(1): m.group(2).strip() for m in re.finditer(r"(--[\w-]+)\s*:\s*([^;]+);", rt)}
+        bcss = open(bcp0, encoding="utf-8").read()
+        for x in scss_unit_sums(re.sub(r":root\s*\{[^}]*\}", "", bcss)): F.append(f"base.css: {x} – Global Classes is compiled as SCSS (incompatible units): put the sum in calc(), e.g. clamp(2rem, calc(1.5rem + 2vw), 3rem)")
+        hover_checks("base.css", bcss, all_html, W)
+    for cid_ in comps:
+        cp_ = os.path.join(pkg, "components", cid_, "component.css"); hp_ = os.path.join(pkg, "components", cid_, "component.html")
+        if os.path.exists(cp_): hover_checks(f"component {cid_}", open(cp_, encoding="utf-8").read(), open(hp_, encoding="utf-8").read() if os.path.exists(hp_) else "", W)
+    theme_checks(pkg, comps, tokens_root, W)
+    bjp = os.path.join(pkg, st.get("base_js") or "base.js")
+    if os.path.exists(bjp):
+        bj = open(bjp, encoding="utf-8").read()
+        if "reveal" in bj and "MutationObserver" not in bj: W.append("base.js: no MutationObserver – in the CMS view components come into the page later (and again after every edit); follow new .reveal:not(.is-visible) elements")
+        if not re.search(r"DOMContentLoaded|readyState", bj): W.append("base.js: does not wait for the DOM (the import may load it in the head): start after DOMContentLoaded")
+    logo_srcs = {}
+    for cid, c in comps.items():
+        hp = os.path.join(pkg, "components", cid, "component.html")
+        if not os.path.exists(hp): continue
+        for el in BeautifulSoup(open(hp, encoding="utf-8").read(), "html.parser").find_all(attrs={"data-sm-logo": True}):
+            img = el.find("img"); logo_srcs.setdefault(c.get("type"), []).append((cid, img.get("src") if img else None))
+    head = [x for x in logo_srcs.get("header", [])]
+    if not head: W.append("no data-sm-logo in the header: site.logo is the logo of the navigation")
+    hsrc = {s_ for _, s_ in head}
+    for typ, lst in logo_srcs.items():
+        for cid, src in lst:
+            if typ != "header" and head and src not in hsrc:
+                F.append(f"component {cid}: data-sm-logo shows another logo ({src}) than the header – data-sm-logo is only the site logo (navigation); another version is an image field with its own media item")
+    if isinstance(site, dict) and site.get("logo", "").startswith("media:") and site["logo"][6:] in media:
+        it = media[site["logo"][6:]]; want = {it.get("url"), it.get("file")}
+        for cid, src in head:
+            if src and src not in want and os.path.normpath(re.sub(r"^(\.\./)+", "", src)) not in {os.path.normpath(x) for x in want if x}:
+                W.append(f"component {cid}: the data-sm-logo image ({src}) is not the url/file of site.logo {site['logo']}")
+    for a in anchors:
+        if f'data-sm-anchor="{a}"' not in all_html: W.append(f"menu anchor '{a}': no component root with data-sm-anchor=\"{a}\"")
+    tc_texts = all_html + "".join(open(p, encoding="utf-8").read() for p in glob.glob(os.path.join(pkg, "pages", "*.json")))
+    for t in sorted(set(re.findall(r'data-sm-text-color=\\?["\']([^"\'\\]+)', tc_texts))):
+        if t not in tokens: F.append(f"data-sm-text-color=\"{t}\": not a token in stylesheet.json → colors[]")
+        elif not tokens[t].get("editor"): F.append(f"data-sm-text-color=\"{t}\": the colour has no 'editor' role (the client cannot pick it in the text editor)")
+    ok.append(f"{len(comps)} components")
+    lay = sm.get("layout") if isinstance(sm.get("layout"), dict) else {}
+    if "layout" in sm and not isinstance(sm.get("layout"), dict): F.append("sm-package.json → layout must be an object {\"header\": [ids], \"footer\": [ids]}")
+    seen_l = {}
+    for area in ("header", "footer"):
+        ids = lay.get(area)
+        if not isinstance(ids, list) or not ids: F.append(f"sm-package.json → layout.{area}: list of at least one component id"); continue
+        for lid in ids:
+            if not isinstance(lid, str) or lid not in comps: F.append(f"layout.{area}: component {lid} does not exist"); continue
+            if lid in seen_l: F.append(f"layout: component {lid} is in more than one place"); continue
+            seen_l[lid] = area
+            if comps[lid].get("type") != area: F.append(f"layout.{area}: component {lid} has type {comps[lid].get('type')} (must be {area})")
+    for extra in set(lay) - {"header", "footer"}: F.append(f"sm-package.json → layout: unknown area '{extra}' (only header, footer)")
+    for cid_, c_ in comps.items():
+        if c_.get("type") in ("header", "footer") and cid_ not in seen_l: F.append(f"component {cid_}: type {c_['type']} but not in sm-package.json → layout.{c_['type']}")
+    if seen_l: ok.append("layout: header " + " + ".join(lay.get("header") or []) + " · footer " + " + ".join(lay.get("footer") or []))
+    nv = 0
+    for pj in glob.glob(os.path.join(pkg, "pages", "*.json")):
+        page = json.load(open(pj, encoding="utf-8")); n = os.path.basename(pj)
+        if not page.get("components"): W.append(f"{n}: no components")
+        for pl in page.get("components", []):
+            cid = pl["component"].split("/")[-1]; c = comps.get(cid)
+            if not c: F.append(f"{n}: component {cid} does not exist"); continue
+            if c["type"] != pl.get("type"): F.append(f"{n}: {cid} type {pl.get('type')} ≠ component type {c['type']}")
+            if c["type"] in ("header", "footer") or pl.get("type") in ("header", "footer") or "sitewide" in pl:
+                F.append(f"{n}: component {cid} (type {c['type']}) – header and footer are layout components (sm-package.json → layout), never placed on a page"); continue
+            defs = {d["name"]: d for d in c.get("fields", [])}
+            for k, v in (pl.get("fields") or {}).items():
+                nv += 1
+                if k not in defs: F.append(f"{n}: {cid}: field '{k}' does not exist in the component"); continue
+                d = defs[k]
+                if d["type"] == "repeater":
+                    sub = {s["name"] for s in d["fields"]}
+                    if not isinstance(v, list): F.append(f"{n}: {cid}.{k} must be a list"); continue
+                    if d.get("max") and len(v) > d["max"]: F.append(f"{n}: {cid}.{k}: more than {d['max']} items")
+                    for i, row in enumerate(v):
+                        for kk in row:
+                            if kk not in sub: F.append(f"{n}: {cid}.{k}[{i}].{kk} does not exist")
+                elif d["type"] == "image" and not str(v).startswith("media:"): F.append(f"{n}: {cid}.{k} must be a media: reference")
+    ok.append(f"{nv} field values in placements checked")
+    pref = set()
+    for p_ in glob.glob(os.path.join(pkg, "pages", "*.json")) + glob.glob(os.path.join(pkg, "components", "*", "component.json")):
+        pref |= set(re.findall(r'"page:([a-z0-9-]+)(?:#[^"]*)?"', open(p_, encoding="utf-8").read()))
+    for x in sorted(pref - set(slugs)): F.append(f"page:{x} does not exist in sm-package.json → pages")
+    ok.append(f"{len(pref)} distinct page: links checked")
+    js = [j for j in glob.glob(os.path.join(pkg, "**", "*.js"), recursive=True) if os.sep + "preview" + os.sep not in j]
+    node = shutil.which("node")
+    for j in js:
+        if node:
+            r = subprocess.run([node, "--check", j], capture_output=True, text=True)
+            if r.returncode: F.append(f"JS error {os.path.relpath(j, pkg)}: {(r.stderr.strip().splitlines() or ['?'])[-1]}")
+        code = re.sub(r"/\*.*?\*/", "", open(j, encoding="utf-8").read(), flags=re.S)
+        code = re.sub(r"^\s*//.*$", "", code, flags=re.M).strip()
+        if not re.match(r"^\(\s*(\(\s*\)\s*=>|function)", code) or not re.search(r"\}\)\s*\(.*\);?\s*$", code, re.S):
+            F.append(f"JS not in an IIFE (global scope): {os.path.relpath(j, pkg)}")
+        jsrc = open(j, encoding="utf-8").read()
+        if re.search(r"getElementById\s*\(|querySelector(All)?\(\s*['\"`][^'\"`]*#[A-Za-z_]", jsrc): F.append(f"JS selects on an id: {os.path.relpath(j, pkg)} – use [data-sm-comp] and classes")
+    if not node: W.append("node not found: JS syntax not checked (only the IIFE form)")
+    bcp = os.path.join(pkg, st.get("base_css") or "base.css")
+    if os.path.exists(bcp):
+        bc = open(bcp, encoding="utf-8").read()
+        for x in id_selectors(re.sub(r":root\s*\{[^}]*\}", "", bc)): F.append(f"base.css selects on an id: {x}")
+        for x in between_components(bc): F.append(f"base.css: selector between two components ({x}) – a component may be wrapped in an extra div")
+        if any(c.get("over_hero") for c in comps.values()) and ":has([data-sm-hero])" not in bc: W.append("over_hero header without a rule for pages without a hero (base.css: body:not(:has([data-sm-hero])) …)")
+    if any(c.get("over_hero") for c in comps.values()) and "data-sm-hero" not in all_html: F.append("over_hero header but no component root with data-sm-hero")
+    ok.append(f"{len(js)} JS files: syntax and own scope")
+    return report(F, W, ok)
+
+def report(F, W, ok):
+    for x in ok: print("✓", x)
+    for x in W: print("⚠", x)
+    for x in F: print("✗", x)
+    print(f"\nRESULT: {'OK' if not F else str(len(F)) + ' error(s)'} · {len(W)} warning(s)")
+    return 1 if F else 0
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1] if len(sys.argv) > 1 else "."))

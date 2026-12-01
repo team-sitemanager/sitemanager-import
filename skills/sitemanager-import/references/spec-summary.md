@@ -1,0 +1,245 @@
+# sm-package/2 – summary of the spec
+
+The full spec is maintained by SiteManager; this summary covers everything a package needs and is what the import expects. JSON is strict JSON: no comments, no trailing commas.
+
+## Contents
+- [Folder layout](#folder-layout)
+- [layout](#layout)
+- [sm-package.json](#sm-packagejson)
+- [pages/<slug>.json](#pagesslugjson)
+- [components/<id>/](#componentsid)
+- [media.json](#mediajson)
+- [stylesheet.json](#stylesheetjson)
+- [Zip](#zip)
+- [What the import does with it](#what-the-import-does-with-it)
+- [Not in the spec yet](#not-in-the-spec-yet)
+
+## Folder layout
+
+```
+<client-slug>/
+  sm-package.json        manifest
+  stylesheet.json        tokens, fonts, scale, buttons
+  base.css / base.js     sitewide base style and the one reveal observer
+  media.json             every image, logo, icon, video: album, alt/SEO, origin, use
+  pages/<slug>.json      meta + components in order (built pages only)
+  components/<id>/       component.html, component.css, component.js (optional), component.json
+  effects/README.md      (+ <name>.js recipes for premium)
+  media/<album>/         local images (own or generated) + <file>.json (origin/prompt) when generated
+  logos/                 favicon png 512 + 32 + 180, own logo files
+  video/                 mp4 + poster (when used)
+  audio/                 mp3 (when used)
+  files/                 documents: pdf, docx, xlsx, pptx (when used)
+  preview/index.html     built from the package (not imported); preview/assets/ for lighter preview images
+  design-log.md          decisions (client's language)
+  report.md              client/sales report + result of the checks (client's language)
+```
+
+No other folders in the root. Required files: `sm-package.json`, `stylesheet.json`, `media.json`, `base.css`, `base.js`, `design-log.md`, `report.md`, `preview/index.html`, `effects/README.md`.
+
+## sm-package.json
+
+```json
+{
+  "spec": "sm-package/2",
+  "client": { "name": "Garage Voorbeeld", "slug": "garage-voorbeeld", "domain": "garagevoorbeeld.be" },
+  "mode": "move-and-improve",
+  "level": "standard",
+  "languages": [ { "code": "nl", "locale": "nl-BE", "name": "Nederlands", "folder": "nl", "primary": true } ],
+  "source": { "url": "https://www.garagevoorbeeld.be/", "read": "2026-11-26", "platform": "Wix" },
+  "design": { "round": "R1", "log": "design-log.md" },
+  "site": { "logo": "media:logos/garage-logo", "favicon": "media:logos/favicon", "theme": "light" },
+  "layout": { "header": ["header"], "footer": ["footer"] },
+  "pages": [
+    { "slug": "home", "title": "Home", "file": "pages/home.json", "menu": true, "status": "built",
+      "meta": { "title": "…", "description": "…", "og_title": "…", "og_description": "…", "og_image": "media:home/garage-gevel",
+                "structured_data": { "@context": "https://schema.org", "@type": "AutoRepair", "name": "Garage Voorbeeld", "image": "media:home/garage-gevel" } } },
+    { "slug": "diensten", "title": "Diensten", "menu": true, "status": "placeholder", "old_url": "https://www.garagevoorbeeld.be/onzediensten",
+      "meta": { "title": "…", "description": "…", "og_title": "…", "og_description": "…", "og_image": "media:home/werkplaats-brug" } }
+  ],
+  "menu": [
+    { "label": "Home", "page": "home" },
+    { "label": "Diensten", "page": "diensten", "children": [ { "label": "Banden", "page": "banden" } ] },
+    { "label": "Over ons", "anchor": "over-ons" },
+    { "label": "Take-away", "url": "https://order.example.com/…", "external": true }
+  ],
+  "albums": [ { "slug": "logos", "name": "Logo's" }, { "slug": "home", "name": "Home" } ],
+  "integrations": [
+    { "name": "Restomax", "type": "embed", "purpose": "reservations", "placement": "footer", "field": "footer.reservations_widget", "editable": false, "code": "<script …></script>" },
+    { "name": "GoCar", "type": "link", "purpose": "used cars", "url": "https://…", "editable": false, "used_in": ["home/cars"] }
+  ],
+  "libraries": [],
+  "effects": [],
+  "checks": { "rules": "18 migration rules", "result": "report.md#checks" }
+}
+```
+
+Required keys: `spec`, `client` (`name`, `slug` a-z0-9-), `mode` (`move-and-improve` | `build`), `level` (`standard` | `premium`), `languages`, `layout`, `pages`, `menu`, `albums`, `integrations`, `libraries`. `source`, `design`, `effects`, `checks` are informative.
+
+- **site**: `logo` = `media:<id>` of the logo of the navigation (`data-sm-logo` in the header → `[:swlogo:]` and the logo in Website Settings); `favicon` = `media:<id>` of the favicon (png 512). Without `site` the import falls back to `used_in` `site:logo` / `sitewide/favicon` and `pages/home.json → meta.favicon`. Optional `theme` (`light` | `dark`, default light): the colour mode of the whole site – boilerplate v1: the import sets it (Design > Appearance); boilerplate v0.5: only a message. It does **not** replace `data-theme` per component: every component with its own dark or light background keeps its `data-theme` (needed for version 0 and mixed pages). The text version of the logo is the name from the project's Company Information (otherwise `client.name`). `media:<id>` values in `structured_data` become `https://<website domain>/swfiles/files/<file>` (domain = `client.domain`, adjustable in the import).
+- **languages[]**: `code`, `locale`, `name` (as shown in the language menu), `folder` (URL folder, a-z0-9-), `primary` (exactly one). Language management is a paid platform module: the import never installs it; a multilingual package can still be imported as a one-language site. **Translations** (optional): any text value (field values, `title`, `meta`, menu labels, alt) may be an object per language code `{"nl": "…", "fr": "…"}`; a plain string = the primary language. Missing languages are filled by the platform's AI translation after the user agrees.
+- **pages[]**: `slug` (unique, client's language), optional `slugs` (slug per other language code), `title`, `status` (`built` needs `file`; `placeholder` = empty page in sitemap/menu), `menu` (true/false), `old_url` (one string, 301 redirect), `type` (omit; `collection` + `collection: "<slug>"` is reserved and not imported yet).
+- **pages[].meta** (required for every page): `title` (≤ 65), `description` (≤ 160), `og_title`, `og_description`, `og_image` = `media:<id>` of an image (≥ 1200 px wide recommended). Optional: `structured_data` (JSON-LD object or list with `@context` + `@type`; `media:<id>` values inside become URLs after the import; no `<script>`; no invented facts such as third-party review scores or unknown opening hours), `keywords`, `noindex`, `nofollow` (booleans), `canonical` (`self` or a URL).
+- **menu[]**: exactly one of `page` (slug), `url` (+ `external: true` for a new window), `anchor` (one-pager: a menu page with external URL `#<anchor>` in the same window; the component root carries `data-sm-anchor="<anchor>"`). `children` = one submenu level, same shape. The platform renders the menu through `[:swmenu:]` (one standard menu; anything else is a custom menu inside a component and does not belong in `menu[]`). Menu rules:
+  - **Every page appears only once in the whole menu** (main menu and submenus together); the home page is never a child.
+  - A main item **with its own page** (`page` + `children`) becomes a clickable page with a submenu.
+  - A main item **without its own page** has **only `label` + `children`** (no `page`/`url`/`anchor`): the platform makes it a menu label ("no page", opens the submenu). If the old site's main item points to a page that is also one of its children (e.g. "Rental" → `car-rental`, also the first child), write the main item as a label and keep the page only in the submenu.
+  - Subpages get the URL `/<main item slug>/<slug>` (for a label: the slug of the label); keep `pages[].slug` **without** the main item. `old_url` redirects go to that new URL.
+  - **Multilingual**: `label` may be an object per language code (`{"nl": "Diensten", "fr": "Services"}`), labels without a page too; the menu is one tree for all languages. Optional **`pages[].slugs`** = the slug per other language (`{"fr": "pneus"}`); `pages[].slug` stays the primary-language slug and the key `menu[].page` refers to. Without a translation the other languages get the primary text and slug (AI translation at the end of the import).
+- **integrations[]**: `type` `embed` (the code goes into an `embed` field; `placement` = `footer` (every page, in a footer layout component) | `component:<id>` (a layout component too) | `page:<slug>`; `field` = `<component>.<field>`; `code` = the original embed code, unchanged) or `link` (only a URL used in link fields). Tracking, analytics and cookie banners are never included, only reported.
+- **libraries** per component in `component.json` (names from the SiteManager library catalogue, e.g. `"Swiper"`); the list in `sm-package.json` is the union (info).
+
+## layout
+
+```json
+"layout": { "header": ["announcement", "header"], "footer": ["cta", "footer"] }
+```
+
+- Required. The component ids that go into the **header area** and the **footer area** of the platform layout, in order. The platform renders them on every page, before and after the page content (published: `layheader`/`layfooter`; their CSS/JS goes into the layout file, the JS runs once per page).
+- Every id is a component with `type` `header` (header area) or `footer` (footer area); each area has at least one component; a component is in one area only.
+- A layout component is **never** in `pages/*.json`. Its content is the `default` in `component.json` (one content for all pages = the layout item).
+- Only for boilerplate v1 and boilerplate v0.5 projects with `"layout": {"header_footer": "pagecomps"}` (the two start templates). No linked header/footer components any more, no `sitewide` key.
+- Cookie banners and modals of the template are already layout components in the project: never put them in the package.
+
+## pages/<slug>.json
+
+```json
+{
+  "page": "home",
+  "meta": { "title": "…", "description": "…", "og_title": "…", "og_description": "…", "og_image": "media:home/garage-gevel",
+            "theme_color": "#e8182a", "favicon": "media:logos/favicon" },
+  "components": [
+    { "id": "hero", "type": "content", "component": "components/hero", "fields": { "title": "…", "image": "media:home/garage-gevel" } }
+  ]
+}
+```
+
+- Order = order on the page; **only `content` components**. `type` must match the component's type.
+- Header and footer are not on the page: see `layout` below.
+- `fields` of a placement = the content of that placement (written by `extract_fields.py` from the HTML). A missing field falls back to `default`. Image values are `media:<id>`. Repeater values are lists of objects.
+- `meta` here may repeat `pages[].meta` and wins for built pages (keep title/description equal); it adds `theme_color` and `favicon`.
+
+## components/<id>/
+
+`component.html` (see `fields-and-markers.md`), `component.css` (plain CSS), optional `component.js` (IIFE), `component.json`:
+
+```json
+{
+  "id": "hero", "name": "Hero", "description": "Wie, waar, wat + foto van de werkplaats en de afspraakknop.", "kind": "code", "type": "content",
+  "over_hero": false,
+  "description": "…",
+  "files": { "html": "component.html", "css": "component.css" },
+  "albums": { "image": "home", "cards.image": "home-services" },
+  "fields": [ { "name": "image", "type": "image", "album": "home", "default": "media:home/garage-gevel" } ],
+  "effect": null,
+  "libraries": [],
+  "integrations": []
+}
+```
+
+- `id` = folder name (a-z0-9-). `files` may only contain `html`, `css`, `js`; each file ≤ 60 000 bytes.
+- `fields` is written by `extract_fields.py` (one source of truth: the HTML). `albums` maps an image field (or `repeater.field`) to an album slug. Internal link values become `page:<slug>[#anchor]`.
+- Optional for the CMS form: per field `label` (string, primary language, ≤ 100), `help` (≤ 300, not on a repeater); per repeater `row_label` (`"Dienst"` or `"{title}"`); per component `block_labels` (`{"<block>": "Label"}`).
+- Platform rules: no `id` on the root (anchor = `data-sm-anchor`), CSS/JS never on an id; menu in the markup of `[:swmenu:]` (`a.c-nav__item`, `div.c-nav__sub > ul`), active page by JS, no `menu_template`; skip link `data-sm-skip-link` (focus by the header JS); hero root `data-sm-hero`, fixed header root `data-sm-layer="top"`, pages without a hero via `body:not(:has([data-sm-hero]))` in base.css; repeaters only in block elements; text fields not on `<p>`. Details: `fields-and-markers.md`.
+- `over_hero: true` only on a header that lies fixed/transparent over the first section (CSS of the package; there is no fallback any more).
+- `effect` (premium only): see `effect-contract.md`.
+- `integrations`: names of `sm-package.json → integrations` whose embed field is in this component.
+
+## media.json
+
+A JSON array:
+
+```json
+[
+  { "id": "home/garage-gevel", "album": "home", "type": "image",
+    "url": "https://static.example.com/…/garage.jpg",
+    "width": 1920, "height": 1280, "format": "jpg",
+    "seo_name": "garage-voorbeeld-garage-gevel", "alt": { "nl": "…" }, "description": { "nl": "…" },
+    "origin": "original", "used_in": ["home/hero", "home/meta.og_image"] },
+  { "id": "logos/favicon", "album": "logos", "type": "image", "file": "logos/favicon-512.png",
+    "variants": { "32": "logos/favicon.png", "180": "logos/apple-touch-icon.png" },
+    "width": 512, "height": 512, "format": "png", "seo_name": "…-favicon", "alt": { "nl": "…" },
+    "origin": "generated", "used_in": ["sitewide/favicon"] }
+]
+```
+
+- Required: `id` (= `<album>/<seo-name>`), `album`, `type` (`image` | `icon` | `video` | `audio` | `file`), `url` or `file`, `alt`, `origin` (`original` | `generated` | `client`), `used_in` (may be empty: then it is only imported into its album, and the check warns).
+- Optional: `width`, `height` (needed to check the size limits), `format`, `seo_name`, `description`, `quality_note` (e.g. "800 px: ask for a better photo"), `generation` (path to the prompt/origin json), `variants`, `poster` (video), `source_url` (with `file`: the original URL of an image that was downloaded and made smaller; information only, the import uses `file`).
+- Types and formats: `image` jpg, png, gif, webp, svg (an svg stays an image with its colours); `icon` svg (icon library); `video` mp4; `audio` mp3 (in `audio/`); `file` pdf, docx, xlsx, pptx (in `files/`).
+- `url`: the import downloads the original in the background, one image per request. `file`: a file in the package (`media/<album>/…`, `logos/…`). Two items with the same `url` become one image in the library.
+- **Limits**: image ≤ 10 MB, longest side ≤ 4000 px, ≤ 25 megapixel (the server must be able to decode it; the import itself makes images max. 1920 px wide). Larger: the skill downloads it, makes it max. 1920 px wide and delivers it as `file` with `source_url`. Logos: svg, otherwise png ≤ ±1000 px wide. Video mp4 ≤ 100 MB with `poster: "media:<id>"` (and a separate image field in the component); audio and documents ≤ 30 MB.
+- Site logo and favicon: `sm-package.json → site` (see above). `used_in` `site:logo …` / `sitewide/favicon` stay as information and fallback.
+
+## base.js
+
+`base.js` (sitewide, the JS panel of Global Classes) may run in the head and in the CMS view, where components are added after the load and again after every edit:
+
+```js
+(() => {
+  const start = () => {
+    document.documentElement.dataset.ready = '1';
+    const show = el => el.classList.add('is-visible');
+    const io = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { show(e.target); io.unobserve(e.target); } }), { threshold: .12 });
+    const watch = n => { if (n.nodeType !== 1) return; if (n.matches('.reveal:not(.is-visible)')) io.observe(n); n.querySelectorAll('.reveal:not(.is-visible)').forEach(el => io.observe(el)); };
+    watch(document.body);
+    new MutationObserver(ms => ms.forEach(m => m.addedNodes.forEach(watch))).observe(document.body, { childList: true, subtree: true });
+  };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
+})();
+```
+
+`base.css` is compiled as SCSS: sums of different units only inside `calc()`.
+
+## stylesheet.json
+
+```json
+{
+  "colors": [
+    { "token": "--red",   "name": "Garage-rood", "value": "#e8182a", "role": "accent, primary button", "palette": "primary", "editor": ["light", "dark"] },
+    { "token": "--ink",   "name": "Inkt",  "value": "#151515", "role": "text, dark bands", "palette": "secondary", "surface": "dark", "editor": ["light"] },
+    { "token": "--mist",  "name": "Mist",  "value": "#f4f3f1", "role": "light bands", "surface": "light" },
+    { "token": "--white", "name": "Wit",   "value": "#ffffff", "role": "background", "editor": ["dark"] }
+  ],
+  "editor_defaults": { "light": { "text": "--ink", "background": "--white" }, "dark": { "text": "--white", "background": "--ink" } },
+  "fonts": [
+    { "token": "--display", "family": "Archivo", "fallback": "system-ui, sans-serif", "weights": [700, 800], "role": "headings", "use": "heading" },
+    { "token": "--sans", "family": "Instrument Sans", "fallback": "system-ui, sans-serif", "weights": [400, 600], "role": "body text", "use": "body" }
+  ],
+  "fonts_source": { "type": "google", "url": "https://fonts.googleapis.com/css2?family=…&display=swap" },
+  "scale": { "body": { "font": "400 17px/1.6 var(--sans)" }, "h1": { "size": "clamp(38px, 5.2vw, 68px)", "line_height": "1.02" } },
+  "buttons": [ { "class": "btn", "name": "Primair", "background": "var(--red)", "color": "#fff", "padding": "12px 22px", "radius": "4px", "hover": "…", "focus": "…" } ],
+  "links": {}, "spacing": {}, "radius": {}, "motion": {}, "image_grade": null,
+  "breakpoints": { "mobile": 576, "tablet": 992, "desktop": 1200 },
+  "base_css": "base.css", "base_js": "base.js"
+}
+```
+
+Required: `colors` (token, name, value, role), `fonts` (token, family, fallback, weights, role), `fonts_source` (object `{type, url}`), `scale`, `buttons`, `base_css`, `base_js`. Values equal to `:root` in `base.css`. Names and roles are content (client's language). `stylesheet.json` describes design decisions, not how the platform stores them: one package works for every platform version (the import has an adapter per version).
+
+**Roles for the platform** (optional, but give them: without roles the platform's AI has to guess):
+
+| Key | Values | What the import does with it |
+|---|---|---|
+| `colors[].palette` | `primary`, `secondary` (both required as soon as one colour has a `palette`), then `accent`, `neutral` or another family name (a-z); one colour per family | that colour is the base (shade 500) of the family in the Color Palette |
+| `colors[].editor` | `"light"`, `"dark"` or a list of both | the colour can be picked in the text editor in that environment (light or dark band) |
+| `colors[].surface` | `"dark"` or `"light"`, one colour per side; needs `palette` roles | the background of the dark/light bands: the darkest/lightest shades of primary and secondary are set exactly to this colour |
+| `editor_defaults` | `{"light": {"text", "background"}, "dark": {"text", "background"}}` as tokens from `colors[]` | the fixed rows Default Text and Background of the text editor |
+| `fonts[].use` | `heading`, `body`, `accent` | the fonts for headings and body text (without `use`: `scale.h1.font` and `scale.body.font`) |
+| `breakpoints` | `{"mobile": 576, "tablet": 992, "desktop": 1200}` in px | global breakpoints (newer platform versions) |
+
+- **Every colour in `colors[]` becomes a family** of the Color Palette (shade 500 = exactly that colour, family name = token without `--`). Keep it to **at most 10 colours with a `#RRGGBB` value**, the important ones first (palette roles, then `editor`, then `surface`, then the rest). Drop near-duplicates (a line colour that is a tint of another colour) or write them as `rgba()`/`color-mix()` in the CSS. White and black are the fixed text-editor colours.
+- The platform generates the other shades of each family; at the Checks and report step it reports shades that are not a colour of the package. So do not rely on generated shades in the design: every colour the design really uses is a token.
+- **Coloured words in a text**: `<span data-sm-text-color="--red">woord</span>` inside a field value, with a token that has `editor`. At the Placement and content step the import turns it into the text-editor colour, so the client keeps it when editing. An `<em>` that the component CSS colours stays an `<em>`.
+- `base.css`: the `:root` tokens go to the platform's tokens, the rest to its global classes (plain CSS, no `@import`); `base.js` goes to the global JS panel: one IIFE, no globals.
+
+## Zip
+
+Made by `make_zip.py`: `sm-package.json` in the zip root (no wrapping folder), whitelist `json html css js md txt jpg jpeg png gif webp svg mp4 mp3 pdf docx xlsx pptx`, no hidden files, symlinks or `..`, ≤ 100 MB (and not more than the free space of the project's media library), name `<client-slug>_sm2_<YYYY-MM-DD>_<HHMM>.zip`. Path segments only `A-Za-z0-9._-` (no spaces or accents in file names: the import skips them). `preview/` is unpacked but not imported. Same `client.slug` = replaces the earlier package.
+
+## What the import does with it
+
+The user uploads the zip as a file source in the project (AI Setup → Sources) and runs the import view step by step: **A languages** → **B pages and menu** (+ SEO, Open Graph, JSON-LD, redirects) → **C stylesheet** → **D media** (albums, logo, favicon) → **E components** (code components with wrapper, blocks, fields, CSS/JS, libraries) → **F placement** (content per page, header/footer as page components in the layout, integrations) → **G check + AI translation**. Each step opens when the previous one is done. Steps that are not built yet on the platform show "Later".
+
+## Not in the spec yet
+
+Describe these in `report.md` instead of inventing keys: forms (fields, required, recipient), more than one old URL per page, collections (`collections[]`, spec v3), sitewide libraries.

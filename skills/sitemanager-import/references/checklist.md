@@ -1,0 +1,87 @@
+# Checklist without scripts
+
+Use this when Python/`node` are not available (e.g. Claude Design). It mirrors `check_package.py`, `check_migration.py` and `make_zip.py`. Go through every line and report the result in `report.md → Checks` with "checked by hand". The SiteManager import validates the zip again on upload.
+
+## Fields by hand (instead of extract_fields.py)
+
+For every component, write `fields` in `component.json` from the HTML:
+- one entry per `data-sm-field` outside repeaters: `{ "name", "type", "default" }` (types and how to recognise them: `fields-and-markers.md`); images get `"album"` from `albums` and `default` `"media:<id>"`;
+- one entry per `data-sm-repeater`: `{ "name", "type": "repeater", "fields": [ {name, type} … ], "default": [ {…}, … ] }` with one row per `data-sm-item`;
+- a field that appears twice is listed once;
+- for every placement in `pages/*.json` (content components only), `fields` = the same values (`name → default`); header/footer layout components are not placed (their content is `default`).
+
+## Package (check_package)
+
+Files and names
+- [ ] root has `sm-package.json`, `stylesheet.json`, `media.json`, `base.css`, `base.js`, `design-log.md`, `report.md`, `preview/index.html`, `effects/README.md`
+- [ ] root folders only `pages components effects media logos video audio files preview`
+- [ ] all JSON is valid (no comments, no trailing commas); all system names English, no legacy Dutch markers
+- [ ] every file and folder name uses only `A-Z a-z 0-9 . _ -` (no spaces, no accents)
+
+sm-package.json
+- [ ] `spec` = `sm-package/2`; `client.name`, `client.slug` (a-z0-9-); `mode` move-and-improve|build; `level` standard|premium
+- [ ] `languages`: each has `code`, `locale`, `name`, `folder` (a-z0-9-); exactly one `primary`
+- [ ] `pages`: unique slugs; `status` built (with an existing `file`) or placeholder; `old_url` one string
+- [ ] every page has `meta` with `title` (≤ 65), `description` (≤ 160), `og_title`, `og_description`, `og_image` = `media:<id>` of an image (≥ 1200 px); `structured_data` objects have `@context` and `@type`, no `<script>`, only `media:` ids that exist; `noindex`/`nofollow` booleans; `canonical` `self` or URL
+- [ ] `menu`: each item exactly one of `page` (existing slug) / `url` / `anchor` (a-z0-9-, and a component root with `data-sm-anchor`), except a main item with only `label` + `children` (menu label without page); `children` only one level deep
+- [ ] `menu`: every page only once in the whole menu (main + submenus), never the home page as a child; a main item whose page is also one of its children is written as a label without `page`
+- [ ] `menu`: labels a string or an object per language code of `languages`; `pages[].slugs` only for language codes of `languages` (not the primary one), slugs a-z0-9- without the main item
+- [ ] `integrations`: type embed (with `placement` footer|component:<id>|page:<slug> and `code`) or link
+
+media.json
+- [ ] unique ids; each item has `id`, `album`, `type` (image|icon|video|audio|file), `alt`, `origin` (original|generated|client), `used_in`, and `url` or `file`; the format fits the type
+- [ ] `sm-package.json → site`: optional `theme` `light`|`dark` (dark only for a site that is dark everywhere; components keep their `data-theme`); `logo` and `favicon` are `media:<id>` of images; `site.logo` = the logo in the header (`data-sm-logo`); another logo version elsewhere is an image field with its own media item, not `data-sm-logo`
+- [ ] every image (url or file) ≤ 10 MB, longest side ≤ 4000 px, ≤ 25 megapixel (`width`/`height` filled in); larger → downloaded, max. 1920 px wide, delivered as `file` with `source_url`; logos svg or png ≤ ±1000 px without extra lines hidden by CSS; no network → a clear note in `report.md`
+- [ ] `id` starts with `<album>/`; the album exists in `sm-package.json → albums`
+- [ ] every `file`, `generation` and `variants` path exists; video mp4 ≤ 100 MB with a `poster`; audio and documents ≤ 30 MB
+- [ ] every `media:<id>` anywhere in the package exists in media.json; unused items are explained in the report
+
+stylesheet.json
+- [ ] has `colors`, `fonts`, `fonts_source` (object with `url`), `scale`, `buttons`, `base_css`, `base_js`; every colour value equals its token in `:root` of base.css
+- [ ] roles: if any colour has `palette`, there is exactly one `primary` and one `secondary`, and no family twice; `editor` is `light`/`dark` (or a list); `surface` at most one `dark` and one `light`, only with palette roles; `editor_defaults` uses tokens from `colors[]`; `fonts[].use` is heading/body/accent; `breakpoints` are numbers
+- [ ] at most 10 colours with a `#RRGGBB` value
+- [ ] every `data-sm-text-color="--token"` (component.html and field values) uses a token from `colors[]` that has `editor`
+
+Components
+- [ ] folder name = `id` (a-z0-9-); `type` header|content|footer; `files` only html/css/js, each ≤ 60 000 bytes; `over_hero` only on a header
+- [ ] component.html: one root (`section`/`header`/`footer`) with `data-sm-comp="<id>"`, no field on the root, every child of the root has a unique `data-sm-block`
+- [ ] no `<script>`, `<style>`, `on*=`, `javascript:`, `<?`; tags balanced
+- [ ] every selector in component.css starts from the root (`#<root id>` / `[data-sm-comp="<id>"]`); page-wide rules (html/body) are in base.css
+- [ ] no `id` on the root (anchor = `data-sm-anchor`); CSS (component and base.css) and JS never select on an id, only `[data-sm-comp]` and classes; no `>`/`+`/`~` between two components
+- [ ] `component.json → name` short (≤ ±30 characters), the explanation in `description`
+- [ ] every section, band or card with a dark/coloured background and light text has `data-theme="dark"`; a light surface with text inside it `data-theme="light"`
+- [ ] every `:hover`/`:focus-visible` of a link or button sets `color` and `text-decoration`; no Bootstrap 4 class names (`btn`, `card`, `lead`, `row`, `container`, `badge`, `nav`, `col-*`, …)
+- [ ] `base.js` starts after `DOMContentLoaded` and follows later `.reveal` elements (`MutationObserver` on `document.body`); `base.css` has no sums of different units outside `calc()`
+- [ ] every repeater item has the markup of the first item (same tags/classes/fields, only values differ; the first item has every field, optional ones empty + `:empty`); no inline `style` per item (index via `:nth-child()`)
+- [ ] a component that sets its own text colour without `data-theme` also colours its headings (`:is(h2,h3){color:inherit}`)
+- [ ] component JS and recipes do not assume the DOM is ready (the import wraps them; outside the import: start after `DOMContentLoaded`)
+- [ ] repeaters only on block elements (div, ul, ol, tbody, section), never inside p/h1–h6/span/a; text fields not on a `<p>` (a `div` with a class)
+- [ ] `<ul data-sm-menu>` in the platform markup (`a.c-nav__item`, `div.c-nav__sub > ul`), CSS on `.c-nav__item`/`.c-nav__sub`, active page and labels (`href="#"`) by the header JS
+- [ ] skip link with `data-sm-skip-link`; header root `data-sm-layer="top"` when fixed/sticky; hero root `data-sm-hero`; an `over_hero` header has a `body:not(:has([data-sm-hero]))` rule in base.css
+- [ ] links to a page are fields (`page:<slug>` in the values, written by extract_fields.py); every `page:<slug>` exists
+- [ ] optional `label`/`help`/`row_label`/`block_labels` within their limits (label ≤ 100, help ≤ 300 not on a repeater, row_label only on a repeater with `{field}` of the item)
+- [ ] field names a-z0-9_; rich text only on a `div`; no fields inside `data-sm-logo`/`data-sm-menu`; `data-sm-menu` and `data-sm-languages` on a `<ul>`
+- [ ] every field in `component.json` is in the HTML; every image `src` is a media item; albums exist
+- [ ] effect: script exists, `data-sm-effect` in the HTML, listed in `effects`, poster or fallback, no premium effect in a standard package; no `data-sm-effect` without an effect
+- [ ] `libraries` are catalogue names, not URLs; each integration has its embed field
+
+Pages
+- [ ] `sm-package.json → layout`: `header` and `footer` each list ≥ 1 existing component id with that `type`; no id in both; every `header`/`footer` component is in `layout`
+- [ ] pages contain only `content` components (no header/footer, no `sitewide`); every component exists and its `type` matches
+- [ ] every field of a placement exists in the component; repeater values are lists with known sub-fields and within `max`; image values are `media:<id>`
+
+JavaScript
+- [ ] every `.js` (outside preview/) parses and is wrapped in an IIFE: `(() => { … })();` – no globals
+
+## Preview and the 18 rules (check_migration)
+
+- [ ] the preview is assembled only from the package (header, main with the content components in order, footer; base.css + component CSS; base.js + component JS + recipes once); meta, og:image, favicon and JSON-LD in the head
+- [ ] go through the 18 rules in `migration-rules.md` on the preview: rule 5 always by eye
+- [ ] the preview works in a browser (desktop, mobile, reduced motion) without JS errors
+
+## Zip (make_zip)
+
+- [ ] all checks above pass
+- [ ] only the types `json html css js md txt jpg jpeg png gif webp svg mp4`; no hidden files, no spaces or accents in file names
+- [ ] `sm-package.json` in the root of the zip (zip the **contents** of the folder, not the folder); ≤ 100 MB
+- [ ] name `<client-slug>_sm2_<YYYY-MM-DD>_<HHMM>.zip`, a new name for every delivery

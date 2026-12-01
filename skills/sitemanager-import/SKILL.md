@@ -1,0 +1,141 @@
+---
+name: sitemanager-import
+description: Build and check a SiteManager import package (spec sm-package/2) – turn a finished website design or existing HTML into a zip that SiteManager imports without AI work, with languages, pages and menu, SEO per page, stylesheet, media albums, code components with editable fields, integrations and optional effects. Use this whenever someone wants to import a website into SiteManager – migrating an existing site or bringing in a newly designed one –, prepare a package or zip for the SiteManager import, convert HTML into SiteManager components or add data-sm-field markers, write sm-package.json / media.json / stylesheet.json, or check, fix or zip an existing import package, even if they only say "make this site ready for SiteManager" or "why does my package fail the import".
+---
+
+# SiteManager import package
+
+An import package is one folder (uploaded as a zip) per client that the SiteManager import turns into a working project step by step (only projects on boilerplate v1, or boilerplate v0.5 with page components in the header/footer; nothing else is supported): A languages, B pages and menu (+ SEO), C stylesheet (+ colour palette and text-editor colours), D media, E components, F placement and content (incl. coloured words in texts), G checks and report (+ AI translation). Everything that is decided (structure, texts, images, albums, style, code, effects) is written down in files, so the platform executes it instead of guessing. The spec `sm-package/2` is the contract between this skill and the import: the package must follow it exactly, and the skill never invents keys the import does not know.
+
+This skill does **not** design the website. Its input is a design that is already finished (HTML/CSS/JS, a design tool export, or an existing site's HTML) plus the facts about the client. Its output is a valid package, a preview built from the package, the checks, a zip and a test plan.
+
+## What to read when
+
+| Need | Read |
+|---|---|
+| The package layout and every file's keys | `references/spec-summary.md` (always, before writing JSON) |
+| Marking fields, blocks, repeaters, logo, menu in `component.html` | `references/fields-and-markers.md` |
+| Effects (canvas/WebGL/heavy animation) | `references/effect-contract.md` (only if the design has them) |
+| The 18 migration rules the HTML must meet | `references/migration-rules.md` |
+| Which names are English and which are in the client's language | `references/naming-rule.md` |
+| Checking without the scripts (e.g. Claude Design, no Python) | `references/checklist.md` |
+
+## Before you start: gather the inputs
+
+1. **The design**: the HTML page(s) with CSS and JS, and where the image files live. If only a URL of the current site exists, read it page by page (structure, texts, image URLs, menu, meta, integrations).
+2. **The facts**: client name, domain, primary language (+ other languages), the sitemap (which pages exist, which are built now and which are placeholders), old URLs that need a redirect, integrations (booking widgets, ordering links, maps).
+3. **Mode and level**: `mode` = `move-and-improve` (an existing site is migrated) or `build` (no old site); `level` = `standard` (CSS animations only) or `premium` (effect recipes). Ask if it is not clear; default is `standard`.
+
+When a fact is unknown (opening hours, a review score, an address detail), leave it out and list it as a question in `report.md`. Never make facts up: the package goes live as the client's website.
+
+## Workflow
+
+Work in this order. Each step names the files it produces. Keep the package folder clean: only the files and folders of the spec (the check fails on unknown folders in the root).
+
+### 1. Read the design and plan the components
+
+Split every page into **header**, **sections** and **footer** (migration rules 1–3: one `<header>`, one `<main>` with only `<section id>` children, one `<footer>`). Each visual band becomes one component. A section that appears on several pages with the same design is **one** component with several placements. Decide per component:
+
+- `type`: `header` | `content` | `footer`. Header and footer are **layout components**: they go into the header and footer area of the platform layout as page components, listed in `sm-package.json → layout`, and are never placed on a page. The package is only for boilerplate v1 and for boilerplate v0.5 projects with `layout.header_footer = "pagecomps"`; there is no fallback to linked components. One content for all pages (the `default` in `component.json`). More than one per area is allowed and kept in order (e.g. an announcement bar + the navigation; a CTA band that closes every page + the footer).
+- the **blocks**: every direct child of the component root gets `data-sm-block="<name>"`.
+- the **fields**: every text, image, link, button, list the client must be able to edit. Buttons are two fields (`<name>_link` + `<name>_text`). Repeating items (cards, opening hours, reviews) are a **repeater**.
+- whether the header lies over the hero (`over_hero: true`), and anchors for one-pagers (`data-sm-anchor` on the root, `menu[].anchor`).
+
+Check the HTML against `references/migration-rules.md` now and fix structure problems in the design before you split it (one h1 in the hero, each section starts with one h2, all text in the HTML, images as `<img>` with alt/width/height, tokens in `:root`, …). Fixing later means fixing in many components.
+
+### 2. Write the components
+
+For each component create `components/<id>/` (`id` = English slug, `a-z0-9-`):
+
+- `component.html` – one root element (`section`, `header` or `footer`) with `data-sm-comp="<id>"`, blocks and field markers (`references/fields-and-markers.md`). No `<script>`, `<style>`, `on*=` attributes or `javascript:` links; max 60 000 bytes. Keep real example values and real image `src` so the HTML works without the platform. Package images that are local files are referenced from the component folder as `../../media/<album>/<file>`.
+- `component.css` – plain CSS (no SCSS). Every selector starts from the component root (`#<root id>` or `[data-sm-comp="<id>"]`): the platform scopes component CSS on the component, so a rule on `html`, `body` or another section (e.g. `html.menu-open` for a mobile menu) silently stops working – put such page-wide rules in `base.css`. Keyframes prefixed with the id, colours via tokens.
+- `component.js` – optional; an IIFE that handles **all** instances (`querySelectorAll('[data-sm-comp="<id>"]')`), no globals.
+- `component.json` – `id`, `name` (human name, client's language), `kind: "code"`, `type`, `over_hero`, `description`, `files`, `albums` (field → album slug), `effect` (or none), `libraries` (names from the SiteManager catalogue, never CDN URLs), `integrations`. Leave `fields` empty: step 7 fills it.
+
+Logo and menu are **not** fields: mark the logo wrapper of the navigation (header) with `data-sm-logo` and the menu list with `<ul data-sm-menu>`; the platform inserts the site logo and the menu tree. Write the menu in the markup of the platform's menu template (`a.c-nav__item`, submenu `div.c-nav__sub > ul`; `build_preview.py --menu` prints it) and style those classes; the header JS marks the active page. Platform rules (`references/fields-and-markers.md`): no `id` on the root and never select on an id in CSS/JS (use `[data-sm-comp]` and classes; anchors = `data-sm-anchor`); repeaters only in block elements, text fields on a `div` with a class rather than a `p`; skip link `data-sm-skip-link`; the hero root `data-sm-hero`; links to pages are link fields (`page:<slug>` in the values); optional `label`/`help`/`row_label`/`block_labels` for the CMS form. A logo elsewhere (footer) is an image field (`<img data-sm-field="logo" …>`) with its own media item, unless it shows exactly the site logo. Widgets (reservations, booking, maps) are never coded into a component: they become an empty `embed` field `<div data-sm-field="…" data-sm-integration="<name>"></div>` with the original code in `sm-package.json → integrations[].code`.
+
+### 3. `media.json` and albums
+
+List **every** image, logo, icon and video the package uses, once (`references/spec-summary.md#media-json`):
+
+- `id` = `<album>/<seo-name>`; `album` must exist in `sm-package.json → albums`. One album per component with several/client images, single images in the album of their page, logos in a logo album.
+- `url` for images that are online (the import fetches the original; remove CDN size variants or transformations when you can) or `file` for images in the package (`media/<album>/…`, `logos/…`). Real images first: generate an image only when one is missing, mark it `origin: "generated"`, never show the real business/team/product as if it were real, and ask the client for real material in `report.md`.
+- `alt` (and `description`) in the client's language (object per language code), `seo_name`, `width`, `height`, `origin`, `used_in`.
+- `type`: `image`, `icon` (svg for the icon library), `video` (mp4), `audio` (mp3, in `audio/`) or `file` (pdf, docx, xlsx, pptx, in `files/`). An svg with type `image` stays an image (colours kept).
+- **Site logo and favicon**: `sm-package.json → site: { "logo": "media:<id>", "favicon": "media:<id>" }`. `site.logo` is the logo of the **navigation** (the `data-sm-logo` in the header). Another version of the logo (e.g. white in the footer) is **not** `data-sm-logo` but an ordinary `image` field with its own media item in the logo album. The favicon is a png 512 with `variants` 32 and 180 in `logos/`, also referenced from `pages/home.json → meta.favicon`. Keep `used_in` `site:logo …` / `sitewide/favicon` as information (older imports read it as a fallback).
+- **Size limits of the platform**: an image (url or file) must be ≤ 10 MB, longest side ≤ 4000 px and ≤ 25 megapixel (`check_package.py` reports an error). For a larger image: download it, make it max. 1920 px wide (keep the format; a png with transparency stays png), save it as `media/<album>/<seo_name>.<ext>`, set `file`, the real `width`/`height`, and keep the original URL as `source_url` (information only). Logos: preferably svg, otherwise a png of max. ±1000 px wide, cropped to the logo itself (no web address or tagline lines that the CSS would have to hide). If you cannot download (no network), say so clearly in `report.md` ("image too large, a smaller version is needed") and ask the user for the file.
+- Video: mp4 (H.264/AAC) ≤ 100 MB (background video ≤ 10–15 MB without sound) with a `poster` image; audio and documents ≤ 30 MB.
+
+### 4. `stylesheet.json`, `base.css`, `base.js`
+
+`stylesheet.json` describes the design system with the **same values** as `:root` in `base.css`: `colors` (token, name, value, role), `fonts` + `fonts_source` (object `{type, url}`), `scale` (body, h1–h3, label), `buttons`, `links`, `spacing`, `radius`, `motion`, `image_grade`, `base_css`, `base_js`. The import maps it without interpretation, so do not describe what is not in the CSS. `base.css` holds the tokens and sitewide styles (plain CSS, no `@import`); `base.js` holds the one sitewide IntersectionObserver for `.reveal → .is-visible` (template: `assets/base.js`).
+
+`base.css` goes to Global Classes and is **compiled as SCSS**: a sum of different units outside `calc()` fails (`clamp(2rem, 1.5rem + 2vw, 3rem)` → write `clamp(2rem, calc(1.5rem + 2vw), 3rem)`). `base.js` may be loaded in the head and runs in the CMS view, where components come into the page later and again after every edit: start after `DOMContentLoaded` and follow new `.reveal` elements with a `MutationObserver` on `document.body` (pattern: `references/spec-summary.md#basejs`). Hover/focus rules set `color` and `text-decoration`; no Bootstrap 4 class names (`btn`, `card`, `lead`, …); dark surfaces get `data-theme="dark"` (`references/fields-and-markers.md`). Component `name` short (≤ ±30 characters, the CMS list), the explanation in `description`.
+
+Give the platform the **roles** (`references/spec-summary.md#stylesheetjson`), so the colour palette and the text editor match the design without AI guessing:
+- `palette`: which colour is `primary` (usually the brand colour) and which is `secondary` (usually the dark text/band colour); optionally `accent`, `neutral`.
+- `editor`: the colours a client may give to words in the text editor, per environment (`light`/`dark` band) – brand colour, text colour, white.
+- `surface`: the background colour of the dark bands and of the light bands (one each).
+- `editor_defaults`: default text and background in the text editor for light and dark bands.
+- `fonts[].use`: `heading` and `body`.
+- At most 10 colours with a `#RRGGBB` value (every colour becomes a palette family): merge near-duplicates first.
+
+If a text in the design has a coloured word (a highlighted word in a heading or intro), write it as `<span data-sm-text-color="--token">…</span>` with a token that has `editor`, not as a styled `<em>` or a one-off class: then the client can change or remove the colour in the editor.
+
+### 5. `sm-package.json`, pages and meta
+
+- `sm-package.json`: `spec: "sm-package/2"`, `client` (`name`, `slug`, `domain`), `mode`, `level`, `languages[]` (`code`, `locale`, `name`, `folder`, exactly one `primary`), `source`, `site`, `layout` (`{"header": ["header"], "footer": ["footer"]}`: the component ids in the header and footer area of the layout, in order), `pages[]`, `menu[]`, `albums[]`, `integrations[]`, `libraries` (union, info), `effects` (recipes used), `checks`.
+- `pages[]`: one entry per page of the sitemap, built or placeholder. Page slugs are in the client's language (they are URLs). `old_url` (one string) for redirects from the old site; only for pages that existed on the old site (the home page needs none).
+- **`pages[].meta` for every page, placeholders too**: `title` (≤ 65 characters), `description` (≤ 160), `og_title`, `og_description`, `og_image` (`media:<id>`, an image ≥ 1200 px), optional `structured_data` (one Schema.org JSON-LD object or a list, with `@context` and `@type`, no `<script>` tag, only facts you know; typically the business type on home – `Restaurant`, `AutoRepair`, `LocalBusiness` … –, `Service` on service pages, `Menu` on a menu page, `ContactPage` on contact), `keywords`, `noindex`, `nofollow`, `canonical`.
+- `menu[]`: items with `page`, `url` (+ `external`) or `anchor`; `children` for one submenu level. Every page only once in the whole menu; a main item without its own page = only `label` + `children` (menu label); subpages get `/<main item>/<slug>` as URL, so `old_url` redirects follow the new structure. Multilingual: labels as an object per language code, optional `pages[].slugs` per other language (see `references/spec-summary.md`).
+- `pages/<slug>.json` for every built page: `page`, `meta` (same title/description + `theme_color`, `favicon`), `components[]` in page order with **only content components** (header and footer are in `layout`, not on the page).
+
+### 6. Effects (only for `level: premium` and only if the design has them)
+
+Follow `references/effect-contract.md`: recipe files in `effects/<name>.js`, `data-sm-effect` on the section root, parameters as `data-fx-*`, a fallback, `effect` block in `component.json`, `effects/README.md` with one row per recipe. A `standard` package contains no premium recipes; `effects/README.md` then says so.
+
+### 7. Run the checks (scripts)
+
+The scripts live in this skill's `scripts/` folder (Python 3 + `beautifulsoup4`; `node` for the JS syntax check). Run them from anywhere with the package folder as argument:
+
+```bash
+S=<skill>/scripts; P=<package folder>
+python3 $S/extract_fields.py $P      # fields from the HTML → component.json + placements (re-run after every HTML change)
+python3 $S/build_preview.py $P       # preview/index.html from the package only (add a page slug for other built pages)
+python3 $S/check_package.py $P       # spec check: must end with RESULT: OK
+python3 $S/check_migration.py $P/preview/index.html --md   # 18 rules: 0 FAIL
+python3 $S/make_zip.py $P [outdir]   # zip <client>_sm2_<date>_<time>.zip, refuses if check_package fails
+python3 $S/expected_result.py $P > <tests>/<client>-import.md   # test plan for the import
+```
+
+Fix the package, never the preview (the preview is rebuilt from the package). Fix errors at the source: a field error in the HTML → change `component.html` and run `extract_fields.py` again. Warnings are allowed but each one is explained in `report.md` (e.g. an unused logo variant, a photo narrower than 1200 px → ask the client for a better one).
+
+Then open the preview over http(s) (not `file://` when fonts or external images are involved) on desktop (1440 px), mobile (390 px) and with reduced motion, and check there are no JS errors and that every section looks like the design. If you cannot open a browser, say so in `report.md` instead of claiming it was checked.
+
+**Without scripts** (Claude Design, no Python): do steps 1–6 the same way, fill `fields` in `component.json` and the placements by hand, and go through `references/checklist.md` item by item. Say in `report.md` that the checks were done by hand; the import validates again on upload.
+
+### 8. `design-log.md`, `report.md`, delivery
+
+- `design-log.md` (client's language): the decisions that shaped the package (structure, components, level, image choices, integrations), so a later revision stays consistent.
+- `report.md` (client's language) with these sections: what changes, open questions for the client (unknown facts, better photos, generated images to approve), integrations and how they come back, redirects, things the spec cannot carry yet (e.g. forms, a second old URL for one page: describe them), and **Controle/Checks** with the output of `check_package.py`, the `check_migration.py --md` table and the browser check.
+- Deliver: the package folder, the zip, the test plan, and a short summary (pages built/placeholder, components, media, integrations, warnings, open questions).
+
+## Revisions
+
+When a package needs a change, edit the package files (not the preview), then repeat step 7 and make a **new** zip (new timestamp in the name: never overwrite a delivered zip). Uploading a package with the same `client.slug` replaces the previous one in SiteManager. Note the change in `design-log.md`.
+
+## Things that commonly go wrong
+
+- Header or footer placed on a page (or a `sitewide` key): they are layout components and belong only in `sm-package.json → layout`.
+- Rich text in a `<p>`/`<h*>`/`<span>`: rich text fields are only allowed on a `<div>` with blocks inside.
+- A field on the component root, or a child of the root without `data-sm-block`.
+- An image whose `src` is not in `media.json` (`extract_fields.py` reports it): add the media item, use the exact same URL.
+- Text injected by JavaScript (`innerHTML`, counters that write text): the import cannot make it editable. Keep all text in the HTML.
+- Placeholders without `meta`, or an `og_image` that is not an image in `media.json`.
+- Dutch or other non-English system names (`data-sm-veld`, `stijl.json`, field `titel`): system names are English, content is in the client's language (`references/naming-rule.md`).
+- JavaScript outside an IIFE, or a component script that only handles the first instance.
+- CSS in a component that targets `html`/`body` or another section (check_package warns): move it to `base.css`.
+- File names with spaces or accents (`maïsplank.jpg`): the import skips them. Use `a-z0-9-` (content language is fine: `maisplank.jpg`).
+- Colours that only exist as shades or one-off hex values in a component: every colour the design uses is a token in `colors[]` (max 10 with `#RRGGBB`), otherwise the platform reports it at the checks step.
+- A zip name in another format than `<client-slug>_sm2_YYYY-MM-DD_HHMM.zip`: always let `make_zip.py` name it.
+- Tracking scripts, analytics and cookie banners from the old site: never put them in the package; list them in `report.md` (they are project settings).

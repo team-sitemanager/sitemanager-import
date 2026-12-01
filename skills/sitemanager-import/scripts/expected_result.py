@@ -1,0 +1,121 @@
+#!/usr/bin/env python3
+"""expected_result.py <package> – sitemanager-import skill, spec sm-package/2.
+Derives from the package what must be in the SiteManager project after a successful import (markdown
+checklist), so an import test can be ticked off without reading the package itself.
+Save it as the test plan, e.g. python3 expected_result.py <package> > tests/<client-slug>-import.md"""
+import json, os, sys
+from bs4 import BeautifulSoup
+
+def main(pkg):
+    J = lambda *p: json.load(open(os.path.join(pkg, *p), encoding="utf-8"))
+    sm, st, media = J("sm-package.json"), J("stylesheet.json"), J("media.json")
+    prim = next((l["code"] for l in sm["languages"] if l.get("primary")), None)
+    def tx(v): return v.get(prim) or next(iter(v.values()), "") if isinstance(v, dict) else (v or "")
+    o = []; w = o.append
+    w(f"## Expected result after the import – {sm['client']['name']} (`{sm['spec']}`, level {sm['level']})\n")
+    w("### Languages")
+    w("- [ ] " + ", ".join(f"{l['name']} (`{l['code']}`, {l['locale']}, folder `/{l['folder']}/`{', primary' if l.get('primary') else ''})" for l in sm["languages"]))
+    w("\n### Pages and menu")
+    for p in sm["pages"]:
+        kind = "built (components)" if p["status"] == "built" else ("collection page (not imported yet)" if p.get("type") == "collection" else "empty page (placeholder)")
+        w(f"- [ ] page **{tx(p['title'])}** `{'/' if p['slug'] == 'home' else '/' + p['slug']}` – {kind}" + (f", redirect from {p['old_url']}" if p.get("old_url") else "") + (", in the menu" if p.get("menu") else ", not in the menu"))
+    def item(m):
+        s = tx(m["label"])
+        if m.get("url"): s += f" (external: {m['url']})" if m.get("external") else f" (url: {m['url']})"
+        if m.get("anchor"): s += f" (anchor #{m['anchor']}, same window)"
+        if m.get("children"): s += " [submenu: " + ", ".join(item(c) for c in m["children"]) + "]"
+        return s
+    w("- [ ] menu in this order: " + " · ".join(item(m) for m in sm["menu"]))
+    w("\n### SEO per page (`pages[].meta`)\n\n| Page | Title | Description | OG image | Structured data |\n|---|---|---|---|---|")
+    for p in sm["pages"]:
+        m = p.get("meta", {}); sd = m.get("structured_data")
+        sdt = ", ".join(x.get("@type", "?") for x in (sd if isinstance(sd, list) else [sd])) if sd else "–"
+        w(f"| {p['slug']} | {tx(m.get('title', '–'))} | {len(tx(m.get('description', '')))} characters | `{m.get('og_image', '–')}` | {sdt} |")
+    w("\n### Stylesheet")
+    w(f"- [ ] {len(st['colors'])} colours, each a family of the Color Palette (shade 500 = the colour): " + ", ".join(f"{k.get('name', k.get('token'))} {k['value']}" for k in st["colors"]))
+    pal = [f"{k['palette']} = {k['token']}" for k in st["colors"] if k.get("palette")]
+    if pal: w("- [ ] palette roles: " + ", ".join(pal))
+    sf = [f"{k['surface']} band = {k['token']}" for k in st["colors"] if k.get("surface")]
+    if sf: w("- [ ] surfaces (darkest/lightest shades of primary and secondary set exactly): " + ", ".join(sf))
+    ed = [f"{k['token']} ({'/'.join(k['editor'] if isinstance(k['editor'], list) else [k['editor']])})" for k in st["colors"] if k.get("editor")]
+    if ed: w("- [ ] text-editor colours: " + ", ".join(ed))
+    if st.get("editor_defaults"): w("- [ ] text-editor defaults: " + "; ".join(f"{env}: text {v.get('text')}, background {v.get('background')}" for env, v in st["editor_defaults"].items()))
+    uses = [f"{f['use']} = {f['family']}" for f in st["fonts"] if f.get("use")]
+    if uses: w("- [ ] font roles: " + ", ".join(uses))
+    w("- [ ] fonts: " + ", ".join(f"{f['family']} {f.get('weights', '')}" for f in st["fonts"]) + (f" ({st['fonts_source'].get('type', 'source')})" if isinstance(st.get("fonts_source"), dict) else ""))
+    w(f"- [ ] `{st.get('base_css')}` and `{st.get('base_js')}` sitewide (reveal works: sections with `.reveal` appear)")
+    w("\n### Media (import step D)")
+    site = sm.get("site") or {}
+    def mid(v): return v[6:] if isinstance(v, str) and v.startswith("media:") else None
+    logo = mid(site.get("logo")) or next((m["id"] for m in media if any(str(u).startswith("site:logo") for u in m.get("used_in", []))), None)
+    fav = mid(site.get("favicon")) or next((m["id"] for m in media if any(str(u).startswith("sitewide/favicon") for u in m.get("used_in", []))), None)
+    byid = {m["id"]: m for m in media}
+    src = "`sm-package.json → site`" if site else "fallback `used_in` (no `site` in sm-package.json)"
+    w(f"- [ ] {len(media)} media items in {len(sm['albums'])} albums, 0 refused (no \"Needs attention\"); a second import adds 0")
+    for a in sm["albums"]:
+        items = [m for m in media if m["album"] == a["slug"]]
+        w(f"- [ ] album **{a['name']}** (`{a['slug']}`): {len(items)} items")
+    w("\n| Media id | Type | From | Size | SEO name | Used in |\n|---|---|---|---|---|---|")
+    for m in media:
+        frm = f"package `{m['file']}`" if m.get("file") else "url"
+        if m.get("source_url"): frm += " (made smaller from the original url)"
+        size = f"{m.get('width')}×{m.get('height')}" if m.get("width") and m.get("height") else "?"
+        w(f"| `{m['id']}` | {m['type']} | {frm} | {size} | {m.get('seo_name', '–')} | {'; '.join(map(str, m.get('used_in') or [])) or '– (album only)'} |")
+    w("")
+    if logo: w(f"- [ ] site logo = `{logo}` ({src}) → Website Settings logo and `[:swlogo:]` in the header" + (f"; {byid[logo].get('width')}×{byid[logo].get('height')} px, {byid[logo].get('format')}" if logo in byid else ""))
+    else: w("- [ ] site logo: ? (no site.logo and no used_in site:logo)")
+    if site.get("theme"): w(f"- [ ] site.theme = `{site['theme']}`: boilerplate v1 → colour mode of the site (Design > Appearance); boilerplate v0.5 → only a message in the import (components keep their own data-theme)")
+    if fav: w(f"- [ ] favicon = `{fav}` ({src})" + (f", variants {', '.join(byid[fav].get('variants', {}))}" if fav in byid and byid[fav].get("variants") else ""))
+    other = [m["id"] for m in media if m["album"] == "logos" and m["id"] not in (logo, fav)]
+    if other: w(f"- [ ] other logo items are ordinary images in the album (not the site logo): {', '.join(f'`{x}`' for x in other)}")
+    if media:
+        w(f"- [ ] alt/SEO name per image taken over (sample: `{media[0]['id']}` → alt \"{tx(media[0].get('alt'))}\", name `{media[0].get('seo_name')}`)")
+    sd = [r for p in sm["pages"] for r in __import__("re").findall(r'"media:([^"]+)"', json.dumps((p.get("meta") or {}).get("structured_data") or {}))]
+    if sd: w(f"- [ ] structured data: `media:` becomes `https://<website domain>/swfiles/files/<file>` (domain default `{sm['client'].get('domain')}`): {', '.join(sorted(set(sd)))}")
+    gen = [m["id"] for m in media if m.get("origin") == "generated"]
+    if gen: w(f"- [ ] generated images recognisable (description/name): {', '.join(gen)}")
+    for v in [m for m in media if m["type"] == "video"]: w(f"- [ ] video `{v['id']}` with poster `{v.get('poster')}`")
+    lay = sm.get("layout") or {}
+    w("\n### Layout (header/footer as page components in the layout)")
+    for area in ("header", "footer"):
+        for cid in lay.get(area, []):
+            cj = os.path.join(pkg, "components", cid, "component.json")
+            c = json.load(open(cj, encoding="utf-8")) if os.path.exists(cj) else {"name": cid, "fields": []}
+            w(f"- [ ] {area} area: **{c.get('name')}** (`{cid}`) as a page component in the layout on every page (not a linked component on the pages), {len(c.get('fields', []))} fields with the defaults" + ("; lies over the hero (over_hero)" if c.get("over_hero") else "") + ("; embed: " + ", ".join(c["integrations"]) if c.get("integrations") else ""))
+    w("- [ ] the layout keeps the template's own layout components that are not in the package (cookie banner, modals)")
+    w("\n### Components per page")
+    for p in sm["pages"]:
+        if p["status"] != "built": continue
+        pag = J(p["file"]); m = dict(p.get("meta") or {}); m.update(pag.get("meta") or {})
+        w(f"**{tx(p['title'])}** – title \"{tx(m.get('title'))}\", og:image = `{m.get('og_image')}`\n")
+        w("| # | Component | Type | Blocks | Fields (repeaters: rows) | Effect | Note |\n|---|---|---|---|---|---|---|")
+        for i, pl in enumerate(pag["components"], 1):
+            cdir = os.path.join(pkg, pl["component"]); c = json.load(open(os.path.join(cdir, "component.json"), encoding="utf-8"))
+            soup = BeautifulSoup(open(os.path.join(cdir, "component.html"), encoding="utf-8").read(), "html.parser")
+            root = soup.find(True); blocks = [k.get("data-sm-block") for k in root.find_all(True, recursive=False)]
+            vals = pl.get("fields") or {d["name"]: d.get("default") for d in c["fields"]}
+            fd = [f"{d['name']}[{len(vals.get(d['name']) or [])}]" if d["type"] == "repeater" else d["name"] for d in c["fields"]]
+            e = c.get("effect"); note = []
+            if c.get("over_hero"): note.append("lies over the hero (over_hero)")
+            if c.get("integrations"): note.append("embed: " + ", ".join(c["integrations"]))
+            if c.get("libraries"): note.append("libraries: " + ", ".join(c["libraries"]))
+            if root.get("data-sm-anchor"): note.append(f"anchor #{root['data-sm-anchor']}")
+            if root.has_attr("data-sm-hero"): note.append("hero (data-sm-hero)")
+            if root.get("data-sm-layer"): note.append(f"layer {root['data-sm-layer']}")
+            th = ([f"root {root['data-theme']}"] if root.has_attr("data-theme") else []) + [f"{'.'.join(e.get('class', [])) or e.name} {e['data-theme']}" for e in root.find_all(attrs={"data-theme": True})]
+            if th: note.append("data-theme: " + ", ".join(th))
+            lab = sum(1 for d in c["fields"] if d.get("label"))
+            if lab: note.append(f"{lab}/{len(c['fields'])} fields with a label")
+            if root.find(attrs={"data-sm-logo": True}): note.append("logo = [:swlogo:]")
+            if root.find(attrs={"data-sm-menu": True}): note.append("menu = [:swmenu:]")
+            if root.find(attrs={"data-sm-languages": True}): note.append("languages = [:swlangmenu:]")
+            w(f"| {i} | {c['name']} (`{c['id']}`) | {c['type']} | {', '.join(blocks)} | {len(c['fields'])}: {', '.join(fd)} | " + (f"{e['name']} (fallback: {e.get('fallback') or e.get('poster')})" if e else "–") + f" | {'; '.join(note) or '–'} |")
+        w("")
+    w("### Integrations")
+    for i in sm["integrations"]:
+        w(f"- [ ] **{i['name']}** ({i.get('purpose', '')}): " + (f"embed in `{i.get('field', i.get('placement'))}`, code unchanged" if i["type"] == "embed" else f"link {i.get('url')}" + (f" in {', '.join(i.get('used_in', []))}" if i.get("used_in") else "")))
+    if not sm["integrations"]: w("- none")
+    return "\n".join(o)
+
+if __name__ == "__main__":
+    print(main(sys.argv[1] if len(sys.argv) > 1 else "."))
