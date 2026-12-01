@@ -78,7 +78,8 @@ Give the platform the **roles** (`references/spec-summary.md#stylesheetjson`), s
 - `surface`: the background colour of the dark bands and of the light bands (one each).
 - `editor_defaults`: default text and background in the text editor for light and dark bands.
 - `fonts[].use`: `heading` and `body`.
-- At most 10 colours with a `#RRGGBB` value (every colour becomes a palette family): merge near-duplicates first.
+- Colour scales and swatches: only a `palette` colour becomes a colour scale (family with shades; keep it to 2–4 roles, max 10); **every other `#RRGGBB` colour becomes a swatch** `--color-swatch-<token>` (one exact value, max 20). So max ±10 roles + 20 other colours: merge near-duplicates first. Tokens a-z/0-9/`-` and never ending with a palette setting (`-h`, `-s`, `-l`, `-lightness`, `-darkness`, `-light-angle`, …): write `--blue-light`, not `--blue-l`.
+- `color` fields (a band or accent colour the client may change): give `data-sm-color` (and so `default` and the placements) a **token** (`--red-deep`), not a hex: the import links the field to the family or swatch, so it follows the palette. A hex stays a fixed colour.
 
 If a text in the design has a coloured word (a highlighted word in a heading or intro), write it as `<span data-sm-text-color="--token">…</span>` with a token that has `editor`, not as a styled `<em>` or a one-off class: then the client can change or remove the colour in the editor.
 
@@ -136,6 +137,6 @@ When a package needs a change, edit the package files (not the preview), then re
 - JavaScript outside an IIFE, or a component script that only handles the first instance.
 - CSS in a component that targets `html`/`body` or another section (check_package warns): move it to `base.css`.
 - File names with spaces or accents (`maïsplank.jpg`): the import skips them. Use `a-z0-9-` (content language is fine: `maisplank.jpg`).
-- Colours that only exist as shades or one-off hex values in a component: every colour the design uses is a token in `colors[]` (max 10 with `#RRGGBB`), otherwise the platform reports it at the checks step.
+- Colours that only exist as shades or one-off hex values in a component: every colour the design uses is a token in `colors[]` (palette roles = colour scales, max 10; other `#RRGGBB` colours = swatches, max 20), otherwise the platform reports it at the checks step.
 - A zip name in another format than `<client-slug>_sm2_YYYY-MM-DD_HHMM.zip`: always let `make_zip.py` name it.
 - Tracking scripts, analytics and cookie banners from the old site: never put them in the package; list them in `report.md` (they are project settings).

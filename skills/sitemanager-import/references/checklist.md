@@ -39,7 +39,9 @@ media.json
 stylesheet.json
 - [ ] has `colors`, `fonts`, `fonts_source` (object with `url`), `scale`, `buttons`, `base_css`, `base_js`; every colour value equals its token in `:root` of base.css
 - [ ] roles: if any colour has `palette`, there is exactly one `primary` and one `secondary`, and no family twice; `editor` is `light`/`dark` (or a list); `surface` at most one `dark` and one `light`, only with palette roles; `editor_defaults` uses tokens from `colors[]`; `fonts[].use` is heading/body/accent; `breakpoints` are numbers
-- [ ] at most 10 colours with a `#RRGGBB` value
+- [ ] colour scales = the `palette` roles only (2–4, never more than 10); every other `#RRGGBB` colour becomes a swatch: at most 20 of them (with roles: all; without roles: only `editor`/`editor_defaults`/`surface` colours)
+- [ ] no colour token that ends with a palette setting (`-h`, `-s`, `-l`, `-lightness`, `-darkness`, `-light-angle`, `-dark-amount`, …): the import would rename the swatch to `<name>-c`
+- [ ] every `color` field (`data-sm-color`, `default`, placements) uses a token of `colors[]` (`--token` or `var(--token)`) where the colour belongs to the design system; a `#RRGGBB` only for a one-off fixed colour
 - [ ] every `data-sm-text-color="--token"` (component.html and field values) uses a token from `colors[]` that has `editor`
 
 Components

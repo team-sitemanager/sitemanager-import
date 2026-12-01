@@ -3,7 +3,7 @@
 Derives from the package what must be in the SiteManager project after a successful import (markdown
 checklist), so an import test can be ticked off without reading the package itself.
 Save it as the test plan, e.g. python3 expected_result.py <package> > tests/<client-slug>-import.md"""
-import json, os, sys
+import json, os, re, sys
 from bs4 import BeautifulSoup
 
 def main(pkg):
@@ -30,11 +30,21 @@ def main(pkg):
     for p in sm["pages"]:
         m = p.get("meta", {}); sd = m.get("structured_data")
         sdt = ", ".join(x.get("@type", "?") for x in (sd if isinstance(sd, list) else [sd])) if sd else "–"
-        w(f"| {p['slug']} | {tx(m.get('title', '–'))} | {len(tx(m.get('description', '')))} characters | `{m.get('og_image', '–')}` | {sdt} |")
+        title = tx(m.get('title', '–')).replace('|', '\\|')
+        w(f"| {p['slug']} | {title} | {len(tx(m.get('description', '')))} characters | `{m.get('og_image', '–')}` | {sdt} |")
     w("\n### Stylesheet")
-    w(f"- [ ] {len(st['colors'])} colours, each a family of the Color Palette (shade 500 = the colour): " + ", ".join(f"{k.get('name', k.get('token'))} {k['value']}" for k in st["colors"]))
-    pal = [f"{k['palette']} = {k['token']}" for k in st["colors"] if k.get("palette")]
-    if pal: w("- [ ] palette roles: " + ", ".join(pal))
+    hexc = [k for k in st["colors"] if re.fullmatch(r"#[0-9a-fA-F]{6}", str(k.get("value", "")))]
+    pal = [f"{k['palette']} = {k['token']} {k['value']}" for k in hexc if k.get("palette")]
+    edt = {t for v in (st.get("editor_defaults") or {}).values() if isinstance(v, dict) for t in v.values()}
+    fam_v = {str(k["value"]).lower() for k in hexc if k.get("palette")}; sw = []
+    for k in hexc:
+        v = str(k["value"]).lower()
+        if k.get("palette") or v in ("#ffffff", "#000000") or v in fam_v: continue
+        if not pal and not (k.get("editor") or k.get("surface") or k["token"] in edt): continue
+        fam_v.add(v); sw.append(f"--color-swatch-{k['token'].lstrip('-')} {k['value']}")
+    if pal: w("- [ ] colour scales of the Color Palette (palette roles, shade 500 = the colour): " + ", ".join(pal))
+    if sw: w(f"- [ ] {len(sw)} swatches of the Color Palette (exact, no shades): " + ", ".join(sw))
+    if not pal: w("- [ ] no palette roles: the platform AI sets the colour scales")
     sf = [f"{k['surface']} band = {k['token']}" for k in st["colors"] if k.get("surface")]
     if sf: w("- [ ] surfaces (darkest/lightest shades of primary and secondary set exactly): " + ", ".join(sf))
     ed = [f"{k['token']} ({'/'.join(k['editor'] if isinstance(k['editor'], list) else [k['editor']])})" for k in st["colors"] if k.get("editor")]

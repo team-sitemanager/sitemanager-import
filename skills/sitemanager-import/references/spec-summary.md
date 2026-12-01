@@ -198,7 +198,8 @@ A JSON array:
     { "token": "--red",   "name": "Garage-rood", "value": "#e8182a", "role": "accent, primary button", "palette": "primary", "editor": ["light", "dark"] },
     { "token": "--ink",   "name": "Inkt",  "value": "#151515", "role": "text, dark bands", "palette": "secondary", "surface": "dark", "editor": ["light"] },
     { "token": "--mist",  "name": "Mist",  "value": "#f4f3f1", "role": "light bands", "surface": "light" },
-    { "token": "--white", "name": "Wit",   "value": "#ffffff", "role": "background", "editor": ["dark"] }
+    { "token": "--white", "name": "Wit",   "value": "#ffffff", "role": "background", "editor": ["dark"] },
+    { "token": "--red-deep", "name": "Rood diep", "value": "#b8101f", "role": "hover of the primary button, links on mist", "editor": ["light"] }
   ],
   "editor_defaults": { "light": { "text": "--ink", "background": "--white" }, "dark": { "text": "--white", "background": "--ink" } },
   "fonts": [
@@ -220,14 +221,18 @@ Required: `colors` (token, name, value, role), `fonts` (token, family, fallback,
 
 | Key | Values | What the import does with it |
 |---|---|---|
-| `colors[].palette` | `primary`, `secondary` (both required as soon as one colour has a `palette`), then `accent`, `neutral` or another family name (a-z); one colour per family | that colour is the base (shade 500) of the family in the Color Palette |
+| `colors[].palette` | `primary`, `secondary` (both required as soon as one colour has a `palette`), then `accent`, `neutral` or another family name (a-z); one colour per family, max 10 families | that colour is the base (shade 500) of a **colour scale** (family, shades 50–950) in the Color Palette |
+| (no `palette`) | any other colour with a `#RRGGBB` value | a **swatch** of the Color Palette: `--color-swatch-<token without -->`, one exact value without shades (max 20; see below) |
 | `colors[].editor` | `"light"`, `"dark"` or a list of both | the colour can be picked in the text editor in that environment (light or dark band) |
 | `colors[].surface` | `"dark"` or `"light"`, one colour per side; needs `palette` roles | the background of the dark/light bands: the darkest/lightest shades of primary and secondary are set exactly to this colour |
 | `editor_defaults` | `{"light": {"text", "background"}, "dark": {"text", "background"}}` as tokens from `colors[]` | the fixed rows Default Text and Background of the text editor |
 | `fonts[].use` | `heading`, `body`, `accent` | the fonts for headings and body text (without `use`: `scale.h1.font` and `scale.body.font`) |
 | `breakpoints` | `{"mobile": 576, "tablet": 992, "desktop": 1200}` in px | global breakpoints (newer platform versions) |
 
-- **Every colour in `colors[]` becomes a family** of the Color Palette (shade 500 = exactly that colour, family name = token without `--`). Keep it to **at most 10 colours with a `#RRGGBB` value**, the important ones first (palette roles, then `editor`, then `surface`, then the rest). Drop near-duplicates (a line colour that is a tint of another colour) or write them as `rgba()`/`color-mix()` in the CSS. White and black are the fixed text-editor colours.
+- **Colour scales and swatches**: only a colour with `palette` becomes a colour scale (family) of the Color Palette (shade 500 = exactly that colour, the platform calculates the other shades; max 10 families). **Every other colour with a `#RRGGBB` value becomes a swatch** `--color-swatch-<name>`: one exact value, no shades, **max 20**, not counted in the 10 families. Without any `palette` role only the colours with `editor`, `editor_defaults` or `surface` become a swatch (the platform AI sets the palette). Order for the 20 swatches: `editor`/`editor_defaults` colours first, then `surface`, then the rest; a colour with the same value as a family or an earlier swatch reuses that one. So: 2–4 roles (primary, secondary, optionally accent/neutral; never more than 10) and at most 20 other `#RRGGBB` colours. Drop near-duplicates (a line colour that is a tint of another colour) or write them as `rgba()`/`color-mix()` in the CSS; a colour without a `#RRGGBB` value is neither a family nor a swatch. White and black are the fixed text-editor colours.
+- **Swatch name** = the token without `--`: a-z, 0-9 and `-`, starting with a letter, max 30 characters (the import lowercases and replaces other characters). A name that ends with a setting of a colour scale (`-h`, `-s`, `-l`, `-dark-amount`, `-darkness`, `-dark-angle`, `-dark-saturation`, `-light-amount`, `-lightness`, `-light-angle`, `-light-saturation`) gets `-c` appended by the import (`--blue-l` → `--color-swatch-blue-l-c`): avoid such tokens (`--blue-light` is fine).
+- **Text-editor colours are always exact**: a colour with `editor` (or used in `editor_defaults`) is shade 500 of its family or its own swatch. `surface` still sets the darkest/lightest shades of primary and secondary (and the colour is a swatch too).
+- **Colour fields follow the palette**: the value of a `color` field (`data-sm-color`, `default`, placements) may be a token of `colors[]` (`--red-deep` or `var(--red-deep)`): the import links the field to that family (shade 500) or swatch, so it changes with the palette. A `#RRGGBB` value stays a fixed colour. Prefer a token; a token that is not in `colors[]` is an error.
 - The platform generates the other shades of each family; at the Checks and report step it reports shades that are not a colour of the package. So do not rely on generated shades in the design: every colour the design really uses is a token.
 - **Coloured words in a text**: `<span data-sm-text-color="--red">woord</span>` inside a field value, with a token that has `editor`. At the Placement and content step the import turns it into the text-editor colour, so the client keeps it when editing. An `<em>` that the component CSS colours stays an `<em>`.
 - `base.css`: the `:root` tokens go to the platform's tokens, the rest to its global classes (plain CSS, no `@import`); `base.js` goes to the global JS panel: one IIFE, no globals.

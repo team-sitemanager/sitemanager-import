@@ -9,7 +9,8 @@ no id on the root, the platform menu markup, data-sm-hero/over_hero, page:<slug>
 links, label/help/row_label/block_labels, repeaters only in block elements,
 short component names, data-theme on dark surfaces, base.js that follows later .reveal elements, SCSS-safe base.css, hover/focus that set color + text-decoration and no Bootstrap 4 classes,
 repeater items with the markup of the first item, heading colours in a coloured component without data-theme,
-header/footer only as layout components in sm-package.json → layout.
+header/footer only as layout components in sm-package.json → layout, colour scales (palette roles) and swatches (every other
+#RRGGBB colour, max 20; swatch names), colour fields with a token of colors[].
 Output: ✓ passed checks, ⚠ warnings, ✗ errors. Exit code 1 if there are errors."""
 import json, os, sys, re, subprocess, glob, shutil
 from bs4 import BeautifulSoup
@@ -343,9 +344,39 @@ def unscoped_selectors(css, cid, rid):
             bad.append(sel)
     return bad
 
+HEX6 = r"#[0-9a-fA-F]{6}"
+PALETTE_SETTINGS = ("h", "s", "l", "dark-amount", "darkness", "dark-angle", "dark-saturation",
+                    "light-amount", "lightness", "light-angle", "light-saturation")   # settings of a colour scale in the Color Palette
+MAX_FAMILIES, MAX_SWATCHES = 10, 20
+
+def swatch_name_valid(n):
+    if not re.fullmatch(r"[a-z][a-z0-9-]{0,29}", n) or "--" in n or n.endswith("-"): return False
+    return not any(n == k or n.endswith("-" + k) for k in PALETTE_SETTINGS)
+
+def swatch_name(token, name=""):
+    """The swatch name the import makes of a token (--red-deep → red-deep; a name ending with a palette setting gets -c)."""
+    for raw in (token, name):
+        n = re.sub(r"[^a-z0-9]+", "-", str(raw).strip().lower().lstrip("-"))
+        n = re.sub(r"^[^a-z]+", "", n)[:30].strip("-")
+        if n and not swatch_name_valid(n): n = n[:27].strip("-") + "-c"
+        if n and swatch_name_valid(n): return n
+    return ""
+
+def color_field_value(where, v, tokens, F, W):
+    """A color field value: a token of colors[] (--x or var(--x)) → the import links it to the family/swatch; #RRGGBB = fixed colour."""
+    if not isinstance(v, str) or not v.strip(): return
+    v = v.strip(); m = re.fullmatch(r"var\(\s*(--[A-Za-z0-9_-]+)\s*\)", v); t = m.group(1) if m else (v if v.startswith("--") else None)
+    if t:
+        if t not in tokens: F.append(f"{where}: colour {v} is not a token in stylesheet.json → colors[]")
+        elif not re.fullmatch(HEX6, str(tokens[t].get("value", ""))): W.append(f"{where}: colour {t} has no #RRGGBB value, so it is not in the Color Palette (the import leaves the field at its default)")
+    elif re.fullmatch(r"#?[0-9a-fA-F]{6}", v):
+        same = [k for k, c in tokens.items() if str(c.get("value", "")).lower() == "#" + v.lstrip("#").lower()]
+        if same: W.append(f"{where}: colour {v} is the value of {same[0]} – write the token, so the field follows the Color Palette (a hex stays a fixed colour)")
+    else: W.append(f"{where}: colour {v} – the import takes a token of colors[] or #RRGGBB (anything else is left at the default)")
+
 def stylesheet_roles(pkg, st, F, W, ok):
-    """Roles for the platform: palette, editor, surface, editor_defaults, fonts[].use, breakpoints,
-    max 10 #RRGGBB colours (each becomes a palette family), values equal to :root of base.css. Returns {token: colour}."""
+    """Roles for the platform: palette, editor, surface, editor_defaults, fonts[].use, breakpoints; palette roles = colour scales
+    (max 10), every other #RRGGBB colour = a swatch (max 20, valid name); values equal to :root of base.css. Returns {token: colour}."""
     cols = st.get("colors") or []
     tokens = {c.get("token"): c for c in cols if isinstance(c, dict)}
     for c in cols:
@@ -393,10 +424,30 @@ def stylesheet_roles(pkg, st, F, W, ok):
     if uses and not {"heading", "body"} <= set(uses): W.append("stylesheet.json: fonts[].use without heading and body: the import reads scale.h1/body for the missing one")
     bp = st.get("breakpoints")
     if bp is not None and not (isinstance(bp, dict) and all(isinstance(v, (int, float)) for v in bp.values())): F.append("stylesheet.json: breakpoints must be {name: px number}")
-    hexes = [c["token"] for c in tokens.values() if re.fullmatch(r"#[0-9a-fA-F]{6}", str(c.get("value", "")))]
-    if len(hexes) > 10: W.append(f"stylesheet.json: {len(hexes)} colours with #RRGGBB (every colour becomes a palette family; max 10, the important ones first): {', '.join(hexes[10:])} come last")
-    others = [c["token"] for c in tokens.values() if c.get("value") and not re.fullmatch(r"#[0-9a-fA-F]{6}", str(c["value"]))]
-    if others: W.append(f"stylesheet.json: colours without a #RRGGBB value do not become a palette family: {', '.join(others)}")
+    hexes = [t for t, c in tokens.items() if re.fullmatch(HEX6, str(c.get("value", "")))]
+    if len(fam) > MAX_FAMILIES: W.append(f"stylesheet.json: {len(fam)} palette roles – the Color Palette has max {MAX_FAMILIES} colour scales (keep 2–4 roles; other colours become swatches)")
+    ed_tok = {t for v in (ed.values() if isinstance(ed, dict) else []) if isinstance(v, dict) for t in v.values()}
+    is_ed = lambda t: bool(tokens[t].get("editor")) or t in ed_tok
+    fixed = {t for t in hexes if str(tokens[t]["value"]).lower() in ("#ffffff", "#000000")}   # white/black = fixed text-editor colours
+    if fam: cand = [t for t in hexes if not tokens[t].get("palette") and t not in fixed]
+    else:
+        cand = [t for t in hexes if (is_ed(t) or tokens[t].get("surface")) and t not in fixed]
+        rest = [t for t in hexes if t not in cand and t not in fixed]
+        if rest: W.append(f"stylesheet.json: without palette roles only the editor/surface colours become a swatch; not in the Color Palette: {', '.join(rest)}")
+    cand = [t for t in cand if is_ed(t)] + [t for t in cand if not is_ed(t) and tokens[t].get("surface")] + [t for t in cand if not is_ed(t) and not tokens[t].get("surface")]
+    seen_v = {str(tokens[t]["value"]).lower() for t in fam.values() if t in tokens}; swatches = []
+    for t in cand:
+        v = str(tokens[t]["value"]).lower()
+        if v in seen_v: continue    # same value as a colour scale or an earlier swatch: the import reuses that one
+        seen_v.add(v); swatches.append(t)
+    if len(swatches) > MAX_SWATCHES: W.append(f"stylesheet.json: {len(swatches)} colours with #RRGGBB without a palette role become swatches (max {MAX_SWATCHES}; editor, then surface, then the rest): {', '.join(swatches[MAX_SWATCHES:])} would not be imported – merge near-duplicates")
+    for t in swatches:
+        raw = t.lstrip("-"); n = swatch_name(t, tokens[t].get("name", ""))
+        if raw != n:
+            why = "ends with a setting of the palette (-h, -s, -l, -lightness, -darkness, -light-angle, …)" if any(re.sub(r"[^a-z0-9]+", "-", raw.lower()).endswith("-" + k) or raw.lower() == k for k in PALETTE_SETTINGS) else "is not a-z/0-9/- (starting with a letter, max 30 characters)"
+            W.append(f"stylesheet.json colour {t}: the token {why} – the import makes the swatch --color-swatch-{n or '?'}; rename the token")
+    others = [c["token"] for c in tokens.values() if c.get("value") and not re.fullmatch(HEX6, str(c["value"]))]
+    if others: W.append(f"stylesheet.json: colours without a #RRGGBB value are neither a colour scale nor a swatch: {', '.join(others)}")
     if not fam: W.append("stylesheet.json: no palette roles (primary/secondary): the platform AI has to guess the palette")
     bc = os.path.join(pkg, st.get("base_css") or "base.css")
     if os.path.exists(bc) and re.search(r"@import\b", open(bc, encoding="utf-8").read()): F.append("base.css: no @import (fonts come from stylesheet.json → fonts_source; the rest goes to the platform's global classes)")
@@ -406,7 +457,7 @@ def stylesheet_roles(pkg, st, F, W, ok):
         for t, c in tokens.items():
             if t not in vals: W.append(f"stylesheet.json colour {t}: not in :root of base.css")
             elif str(c.get("value", "")).lower() != vals[t].lower(): F.append(f"stylesheet.json colour {t}: {c.get('value')} ≠ base.css {vals[t]}")
-    ok.append(f"stylesheet: {len(tokens)} colours ({len(fam)} palette roles, {sum(1 for c in tokens.values() if c.get('editor'))} editor, {len(surf)} surface), {len(uses)} font roles")
+    ok.append(f"stylesheet: {len(tokens)} colours ({len(fam)} colour scales, {len(swatches)} swatches, {sum(1 for c in tokens.values() if c.get('editor'))} editor, {len(surf)} surface), {len(uses)} font roles")
     return tokens
 
 def main(pkg):
@@ -631,6 +682,8 @@ def main(pkg):
                 if f'data-sm-repeater="{d["name"]}"' not in h: F.append(f"component {c['id']}: repeater {d['name']} is not in the HTML")
             elif f'data-sm-field="{d["name"]}"' not in h: F.append(f"component {c['id']}: field {d['name']} is not in the HTML (run extract_fields.py)")
             if d.get("album") and d["album"] not in albums: F.append(f"component {c['id']}: unknown album {d['album']}")
+            for fd, nm in ([(d, d["name"])] if d["type"] == "color" else []) + [(x, f"{d['name']}.{x.get('name')}") for x in (d.get("fields") or []) if d["type"] == "repeater" and x.get("type") == "color"]:
+                color_field_value(f"component {c['id']}: color field {nm} (default)", fd.get("default"), tokens, F, W)
         e = c.get("effect")
         if e:
             if not os.path.exists(os.path.join(pkg, e.get("script", "-"))): F.append(f"component {c['id']}: effect {e.get('script')} is missing")
@@ -725,6 +778,8 @@ def main(pkg):
                     for i, row in enumerate(v):
                         for kk in row:
                             if kk not in sub: F.append(f"{n}: {cid}.{k}[{i}].{kk} does not exist")
+                            elif next(s_ for s_ in d["fields"] if s_["name"] == kk).get("type") == "color": color_field_value(f"{n}: {cid}.{k}[{i}].{kk}", row[kk], tokens, F, W)
+                elif d["type"] == "color": color_field_value(f"{n}: {cid}.{k}", v, tokens, F, W)
                 elif d["type"] == "image" and not str(v).startswith("media:"): F.append(f"{n}: {cid}.{k} must be a media: reference")
     ok.append(f"{nv} field values in placements checked")
     pref = set()
