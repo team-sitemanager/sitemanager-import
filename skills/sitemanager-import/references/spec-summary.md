@@ -42,6 +42,7 @@ No other folders in the root. Required files: `sm-package.json`, `stylesheet.jso
 ```json
 {
   "spec": "sm-package/2",
+  "platform_classes": "0.5",
   "client": { "name": "Garage Voorbeeld", "slug": "garage-voorbeeld", "domain": "garagevoorbeeld.be" },
   "mode": "move-and-improve",
   "level": "standard",
@@ -74,7 +75,7 @@ No other folders in the root. Required files: `sm-package.json`, `stylesheet.jso
 }
 ```
 
-Required keys: `spec`, `client` (`name`, `slug` a-z0-9-), `mode` (`move-and-improve` | `build`), `level` (`standard` | `premium`), `languages`, `layout`, `pages`, `menu`, `albums`, `integrations`, `libraries`. `source`, `design`, `effects`, `checks` are informative.
+Required keys: `spec`, `platform_classes` (version of the platform classes contract the components are written for; `references/platform-classes/v<version>/`), `client` (`name`, `slug` a-z0-9-), `mode` (`move-and-improve` | `build`), `level` (`standard` | `premium`), `languages`, `layout`, `pages`, `menu`, `albums`, `integrations`, `libraries`. `source`, `design`, `effects`, `checks` are informative.
 
 - **site**: `logo` = `media:<id>` of the logo of the navigation (`data-sm-logo` in the header → `[:swlogo:]` and the logo in Website Settings); `favicon` = `media:<id>` of the favicon (png 512). Without `site` the import falls back to `used_in` `site:logo` / `sitewide/favicon` and `pages/home.json → meta.favicon`. Optional `theme` (`light` | `dark`, default light): the colour mode of the whole site – boilerplate v1: the import sets it (Design > Appearance); boilerplate v0.5: only a message. It does **not** replace `data-theme` per component: every component with its own dark or light background keeps its `data-theme` (needed for version 0 and mixed pages). The text version of the logo is the name from the project's Company Information (otherwise `client.name`). `media:<id>` values in `structured_data` become `https://<website domain>/swfiles/files/<file>` (domain = `client.domain`, adjustable in the import).
 - **languages[]**: `code`, `locale`, `name` (as shown in the language menu), `folder` (URL folder, a-z0-9-), `primary` (exactly one). Language management is a paid platform module: the import never installs it; a multilingual package can still be imported as a one-language site. **Translations** (optional): any text value (field values, `title`, `meta`, menu labels, alt) may be an object per language code `{"nl": "…", "fr": "…"}`; a plain string = the primary language. Missing languages are filled by the platform's AI translation after the user agrees.
@@ -208,7 +209,7 @@ A JSON array:
   ],
   "fonts_source": { "type": "google", "url": "https://fonts.googleapis.com/css2?family=…&display=swap" },
   "scale": { "body": { "font": "400 17px/1.6 var(--sans)" }, "h1": { "size": "clamp(38px, 5.2vw, 68px)", "line_height": "1.02" } },
-  "buttons": [ { "class": "btn", "name": "Primair", "background": "var(--red)", "color": "#fff", "padding": "12px 22px", "radius": "4px", "hover": "…", "focus": "…" } ],
+  "buttons": [ { "type": "primary", "name": "Primair", "background": "var(--red)", "color": "#fff", "hover": { "background": "var(--red-deep)", "color": "#fff" }, "dark": { "background": "var(--red)", "color": "#fff", "hover": { "background": "var(--red-deep)", "color": "#fff" } }, "padding": "12px 22px", "radius": "4px", "focus": "…" } ],
   "links": {}, "spacing": {}, "radius": {}, "motion": {}, "image_grade": null,
   "breakpoints": { "mobile": 576, "tablet": 992, "desktop": 1200 },
   "base_css": "base.css", "base_js": "base.js"

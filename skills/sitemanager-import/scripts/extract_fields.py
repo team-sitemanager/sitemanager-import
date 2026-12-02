@@ -9,7 +9,9 @@ Types: embed (data-sm-integration), option (data-sm-options), color (data-sm-col
 video/audio, icon (svg), image (img), link (a: href), repeater, richtext (div with blocks),
 text (the rest; inline <em>/<br>/<strong>/<small>/<span>/<a>; a div without block children is text too).
 Internal link values (paths such as /, /diensten/banden, /contact#form) become page:<slug>[#anchor];
-the href in component.html stays a path so the preview works. Kept from an earlier run: label, help, row_label
+the href in component.html stays a path so the preview works.
+Buttons (spec change 39) are two fields: <name>_link on the <a class="c-btn"> (link) and <name>_text on its <span class="c-btn__label"> (text);
+a button without them, or with other names, is reported. Kept from an earlier run: label, help, row_label
 (per field and repeater sub-field) and the component's block_labels."""
 import json, os, sys, re, unicodedata
 from bs4 import BeautifulSoup, Tag
@@ -118,6 +120,18 @@ def component_fields(html, idx, err, cid):
         defs.append(d); vals[n] = rows
     return defs, vals
 
+def button_notes(html, cid, warn):
+    """Platform buttons (spec change 39): <a class="c-btn" data-sm-field="<name>_link"> with <span class="c-btn__label" data-sm-field="<name>_text">."""
+    for a in BeautifulSoup(html, "html.parser").find_all(class_="c-btn"):
+        if a.name == "button" and (a.get("type") == "submit" or a.has_attr("data-form-submit")): continue
+        lab = a.find(class_="c-btn__label"); fn = a.get("data-sm-field")
+        shown = (lab or a).get_text(strip=True)[:30]
+        if a.name == "a" and not fn and not a.find_parent(attrs={"data-sm-field": True}) and not a.find_parent(attrs={"data-sm-menu": True}):
+            warn.append(f"{cid}: button '{shown}' has no fields – put data-sm-field=\"<name>_link\" on the a.c-btn and data-sm-field=\"<name>_text\" on its span.c-btn__label")
+        elif fn and not fn.endswith("_link"): warn.append(f"{cid}: button link field '{fn}' – name it <name>_link")
+        elif fn and (lab is None or lab.get("data-sm-field") != fn[:-5] + "_text"): warn.append(f"{cid}: button '{fn}' lacks span.c-btn__label with data-sm-field=\"{fn[:-5]}_text\"")
+        if lab is not None and lab.has_attr("data-sm-field") and not lab["data-sm-field"].endswith("_text"): warn.append(f"{cid}: button label field '{lab['data-sm-field']}' – name it <name>_text")
+
 def keep_meta(new, old):
     """Copy label/help/row_label of the earlier component.json (also for repeater sub-fields)."""
     o = {d["name"]: d for d in old}
@@ -150,7 +164,9 @@ def main(pkg):
         cdir = os.path.join(pkg, "components", cid); cj = os.path.join(cdir, "component.json")
         if not os.path.exists(cj): continue
         comp = json.load(open(cj, encoding="utf-8"))
-        defs, vals = component_fields(open(os.path.join(cdir, "component.html"), encoding="utf-8").read(), idx, err, cid)
+        html_ = open(os.path.join(cdir, "component.html"), encoding="utf-8").read()
+        button_notes(html_, cid, warn)
+        defs, vals = component_fields(html_, idx, err, cid)
         keep_meta(defs, comp.get("fields", []))
         link_values(defs, vals, warn, cid)
         alb = comp.get("albums", {})

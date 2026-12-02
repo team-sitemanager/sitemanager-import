@@ -22,7 +22,7 @@ A page that follows these rules can be taken over by the platform one to one. Th
 
 11. **Colours, fonts, radius and shadows as CSS variables in `:root`** and used everywhere through those variables. (rgba() for transparent decoration is tolerated.)
 12. **Fonts via Google Fonts over https or self-hosted** (`@font-face` with woff2); body text is one clear style on `body`/`p`.
-13. **Buttons** are `<a class="button button--…">` (never `btn`: Bootstrap 4 in the CMS view) or `<button>` with a fixed set of variants and a `:hover` and `:focus-visible` style in CSS.
+13. **Buttons** are the platform's `.c-btn` (`<a class="c-btn" data-button-type="primary|secondary|text">` in `ul.c-btn-group > li.c-btn-item`, label in `span.c-btn__label`; `references/platform-classes/`). Hover and focus come from the platform's global stylesheet (`stylesheet.json → buttons[]`), so a component never styles them. No own button class (never `btn`: Bootstrap 4 in the CMS view).
 
 ## Form
 

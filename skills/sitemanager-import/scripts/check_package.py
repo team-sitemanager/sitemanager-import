@@ -10,7 +10,9 @@ links, label/help/row_label/block_labels, repeaters only in block elements,
 short component names, data-theme on dark surfaces, base.js that follows later .reveal elements, SCSS-safe base.css, hover/focus that set color + text-decoration and no Bootstrap 4 classes,
 repeater items with the markup of the first item, heading colours in a coloured component without data-theme,
 header/footer only as layout components in sm-package.json → layout, colour scales (palette roles) and swatches (every other
-#RRGGBB colour, max 20; swatch names), colour fields with a token of colors[].
+#RRGGBB colour, max 20; swatch names), colour fields with a token of colors[],
+platform classes (spec change 39; contract of sm-package.json → platform_classes in references/platform-classes/): platform containers,
+buttons .c-btn with data-button-type, no own container or button class, stylesheet.json buttons[] with type/dark.
 Output: ✓ passed checks, ⚠ warnings, ✗ errors. Exit code 1 if there are errors."""
 import json, os, sys, re, subprocess, glob, shutil
 from bs4 import BeautifulSoup
@@ -238,6 +240,7 @@ def hover_checks(where, css, html_all, W):
         for sel in sels:
             last = re.split(r"\s+|>|\+|~", sel.strip())[-1]
             if not re.search(r":(hover|focus-visible|focus)\b", last) or "::" in last: continue
+            if re.search(r"\.c-btn(?![\w-])", last): continue   # platform buttons: the global stylesheet sets color and text-decoration
             base = re.sub(r":(hover|focus-visible|focus|focus-within)\b", "", sel)
             base = re.sub(r":(not|is|where|has)\(.*?\)", "", base).strip()
             is_link = bool(re.search(r"(^|[\s>+~])(a|button)(?=$|[.:\[#])", re.split(r"\s+|>|\+|~", base)[-1]))
@@ -343,6 +346,182 @@ def unscoped_selectors(css, cid, rid):
             if sel.startswith((f'[data-sm-comp="{cid}"]', f"[data-sm-comp={cid}]")): continue
             bad.append(sel)
     return bad
+
+# ---------- platform classes (spec change 39): containers, grid, buttons, tokens ----------
+BTN_DESIGN = ("primary", "secondary", "text")                       # design buttons: colours from stylesheet.json → buttons[]
+BTN_GROUP = ("contact", "social", "sitemap", "cart")                # group types for a header or footer
+BTN_PROPS = ("background", "background-color", "background-image", "color", "padding", "border-radius")
+OWN_BTN_RE = re.compile(r"(^|[-_])(button|btn|cta)($|[-_])")
+PLATFORM_PREFIX = ("c-", "l-", "u-", "s-")
+PLATFORM_INTERNAL = re.compile(r"^(c-stylesheet|s-stylesheet|sm-edit-extrastyle|s-apopuplink|import-figma|s-laycomp|s-comp)")
+MENU_PREFIX = ("c-nav__",)                                          # the platform menu template (spec change 22)
+LEGACY_BTN = ("s-btn", "s-btn-alt")                                 # old button element of the theme
+CONTRACT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "references", "platform-classes")
+
+def load_contract(ver):
+    """The contract of a boilerplate version (references/platform-classes/v<ver>/platform-classes.json) or None."""
+    if not isinstance(ver, str) or not re.fullmatch(r"[0-9][0-9.]*", ver): return None
+    p = os.path.join(CONTRACT_DIR, "v" + ver, "platform-classes.json")
+    try: return json.load(open(p, encoding="utf-8"))
+    except Exception: return None
+
+def last_compound(sel): return re.split(r"\s+|>|\+|~", sel.strip())[-1]
+def has_class(txt, name): return bool(re.search(r"\." + re.escape(name) + r"(?![\w-])", txt))
+
+def h_auto(decl):
+    """True when the rule centres the box horizontally with auto margins."""
+    if "margin-inline" in decl: return bool(re.search(r"\bauto\b", decl["margin-inline"]))
+    ml, mr = decl.get("margin-left", ""), decl.get("margin-right", "")
+    if "auto" in ml and "auto" in mr: return True
+    parts = decl.get("margin", "").split()
+    idx = {1: [0], 2: [1], 3: [1], 4: [1, 3]}.get(len(parts))
+    return bool(idx) and all(parts[i] == "auto" for i in idx)
+
+def own_container_rules(css):
+    """rules that build an own container: auto side margins together with a max-width (not a text measure in ch/em/rem) or a computed width."""
+    bad = []
+    for sels, decl in css_rules(css):
+        if not h_auto(decl): continue
+        mw = decl.get("max-width", "").strip(); w = decl.get("width", "")
+        measure = bool(re.fullmatch(r"[\d.]+(ch|em|rem)", mw))
+        if (mw and not measure and mw != "none") or re.search(r"\b(min|max|calc)\(|var\(", w):
+            bad += [x for x in sels if "::" not in x]
+    return bad
+
+def button_buttons_checks(st, sm_ver, known, comps_dark_types, tokens_root, F, W):
+    """stylesheet.json → buttons[]: type (primary/secondary/text) instead of class; background, color, hover {background, color} for the light
+    theme, optional dark {background, color, hover}; the import writes the button variables from them without AI."""
+    btns = st.get("buttons")
+    if not isinstance(btns, list): F.append("stylesheet.json: buttons must be a list"); return
+    seen = {}
+    tok_ok = lambda v: isinstance(v, str) and (re.fullmatch(r"var\(\s*--[\w-]+\s*(,[^)]*)?\)|#[0-9a-fA-F]{3,8}|transparent|currentColor|rgba?\([^)]*\)", v.strip()) is not None)
+    def val(where, k, v, need=True):
+        if v is None:
+            if need: F.append(f"stylesheet.json buttons {where}: '{k}' is missing")
+            return
+        if not tok_ok(v): F.append(f"stylesheet.json buttons {where}.{k} = {v!r}: a token (var(--x)), #hex, transparent or currentColor (no free text: the import translates the value)")
+        else:
+            for t in re.findall(r"var\(\s*(--[\w-]+)", v):
+                if tokens_root and t not in tokens_root: W.append(f"stylesheet.json buttons {where}.{k}: {t} is not a token in :root of base.css")
+    def hov(where, h):
+        if not isinstance(h, dict): F.append(f"stylesheet.json buttons {where}.hover must be an object {{background, color}} (not text)"); return
+        for k in h:
+            if k not in ("background", "color"): F.append(f"stylesheet.json buttons {where}.hover.{k} (only background and color; motion goes in base.css)")
+        val(where, "hover.background", h.get("background")); val(where, "hover.color", h.get("color"))
+    for i, b in enumerate(btns):
+        if not isinstance(b, dict): F.append(f"stylesheet.json buttons[{i}] must be an object"); continue
+        t = b.get("type"); where = f"[{i}] {t or '?'}"
+        if "class" in b: F.append(f"stylesheet.json buttons[{i}] ({b.get('name', '?')}): 'class' is gone (spec change 39) – the button is .c-btn with data-button-type; use 'type' (primary, secondary or text)"); 
+        if not t:
+            if "class" not in b: F.append(f"stylesheet.json buttons[{i}] ({b.get('name', '?')}): 'type' is missing (primary, secondary or text)")
+            continue
+        if known and t not in BTN_DESIGN: F.append(f"stylesheet.json buttons{where}: type must be primary, secondary or text (contact/social/sitemap/cart are styled by the platform; a new variant goes in base.css as .c-btn[data-button-type=\"x\"])"); continue
+        if t in seen: F.append(f"stylesheet.json buttons: type {t} twice (one item per type)"); continue
+        seen[t] = b
+        val(where, "color", b.get("color")); val(where, "background", b.get("background"), need=t != "text")
+        hov(where, b.get("hover")) if "hover" in b else F.append(f"stylesheet.json buttons{where}: 'hover' {{background, color}} is missing")
+        d = b.get("dark")
+        if d is not None:
+            if not isinstance(d, dict): F.append(f"stylesheet.json buttons{where}.dark must be an object {{background, color, hover}}")
+            else:
+                for k in d:
+                    if k not in ("background", "color", "hover"): F.append(f"stylesheet.json buttons{where}.dark.{k} (only background, color, hover)")
+                val(where + ".dark", "color", d.get("color")); val(where + ".dark", "background", d.get("background"), need=t != "text")
+                hov(where + ".dark", d.get("hover")) if "hover" in d else F.append(f"stylesheet.json buttons{where}.dark: 'hover' is missing")
+    for t in sorted(comps_dark_types):
+        if t in seen and "dark" not in seen[t]: W.append(f"stylesheet.json buttons: type {t} is used on a dark surface (data-theme=\"dark\") but has no 'dark' variant – the platform default is used there")
+
+def platform_checks(pkg, sm, st, comps, tokens_root, F, W, ok):
+    ver = sm.get("platform_classes")
+    if ver is None: F.append("sm-package.json lacks 'platform_classes' (e.g. \"0.5\": the boilerplate version whose classes the components use; spec change 39)"); contract = None
+    elif not isinstance(ver, str): F.append("sm-package.json → platform_classes must be a string, e.g. \"0.5\""); contract = None
+    else:
+        contract = load_contract(ver)
+        if contract is None: W.append(f"platform_classes {ver!r}: this skill has no contract for that boilerplate version (references/platform-classes/v{ver}/) – the class checks are skipped")
+    classes = set(contract["classes"]) if contract else set()
+    btn_types = set(contract["attrs"].get("data-button-type", [])) if contract else set()
+    base = open(os.path.join(pkg, st.get("base_css") or "base.css"), encoding="utf-8").read() if os.path.exists(os.path.join(pkg, st.get("base_css") or "base.css")) else ""
+    dark_types, n_btn, n_cont = set(), 0, 0
+    def own_btn(tokens): return sorted({t for t in tokens if OWN_BTN_RE.search(t) and not t.startswith("c-btn")})
+    def prefix_check(where, toks, defined):
+        for t in sorted(toks):
+            if not t.startswith(PLATFORM_PREFIX) or t.startswith(MENU_PREFIX): continue
+            if PLATFORM_INTERNAL.match(t): W.append(f"{where}: class {t} is platform-internal – never use it in a component")
+            elif t in LEGACY_BTN: W.append(f"{where}: class {t} is the old button element of the theme – use .c-btn")
+            elif contract and t not in classes:
+                W.append(f"{where}: class {t} " + ("is defined here but " if defined else "") + f"is not in the platform classes v{ver} – the prefixes c-, l-, u-, s- belong to the platform: use an own name")
+    # base.css
+    if base and contract:
+        sels = [s for ss, _ in css_rules(base) for s in ss]
+        prefix_check("base.css", {c for s in sels for c in re.findall(r"\.([\w-]+)", s)}, True)
+        for x in sorted({c for s in sels for c in re.findall(r"\.([\w-]+)", s)} & set(own_btn({c for s in sels for c in re.findall(r"\.([\w-]+)", s)}))):
+            W.append(f"base.css: own button class .{x} – buttons are .c-btn with data-button-type; the look comes from stylesheet.json → buttons[] (a variant the platform lacks: .c-btn[data-button-type=\"x\"])")
+        for sl, decl in css_rules(base):
+            for s in sl:
+                lc = last_compound(s)
+                if has_class(lc, "c-btn") and not re.search(r"data-button-type=[\"']?(?!(?:%s)\b)" % "|".join(btn_types or BTN_DESIGN), lc):
+                    bad = [k for k in decl if k in BTN_PROPS or k.startswith("padding") or k == "border-radius"]
+                    if bad: W.append(f"base.css: {s} sets {', '.join(sorted(bad))} – the look of a platform button comes from stylesheet.json → buttons[] (the import writes it); base.css only adds a new data-button-type or motion (transform, transition)")
+        for x in own_container_rules(base): W.append(f"base.css: {x} builds an own container (max-width/width + auto margin) – use .l-container / .l-container-fluid / .l-container-full")
+    if re.search(r"data-button-mode", base): F.append("base.css: data-button-mode does not exist (not in version 1, no CSS in v0.5)")
+    for cid, c in comps.items():
+        cdir = os.path.join(pkg, "components", cid)
+        hp = os.path.join(cdir, "component.html"); cp = os.path.join(cdir, (c.get("files") or {}).get("css", "component.css"))
+        if not os.path.exists(hp): continue
+        h = open(hp, encoding="utf-8").read(); css = open(cp, encoding="utf-8").read() if os.path.exists(cp) else ""
+        soup = BeautifulSoup(h, "html.parser"); root = soup.find(True)
+        if re.search(r"data-button-mode", h + css): F.append(f"component {cid}: data-button-mode does not exist (not in version 1, no CSS in v0.5) – remove it; the button follows the closest data-theme")
+        toks = {t for el in soup.find_all(True) for t in el.get("class", [])}
+        if contract:
+            prefix_check(f"component {cid}", toks, False)
+            csel = [s for ss, _ in css_rules(css) for s in ss]
+            prefix_check(f"component {cid} (component.css)", {x for s in csel for x in re.findall(r"\.([\w-]+)", s)} - toks - classes, True)
+        own = own_btn({t for el in soup.find_all(["a", "button"]) for t in el.get("class", [])})
+        owncss = own_btn({x for s in [s for ss, _ in css_rules(css) for s in ss] for x in re.findall(r"\.([\w-]+)", s)})
+        if own or owncss: W.append(f"component {cid}: own button class {', '.join('.' + x for x in sorted(set(own) | set(owncss)))} – a button is <a class=\"c-btn\" data-button-type=\"primary|secondary|text\"> in ul.c-btn-group > li.c-btn-item (references/platform-classes)")
+        for x in own_container_rules(css): W.append(f"component {cid}: {x} builds an own container (max-width/width + auto margin) – use .l-container / .l-container-fluid / .l-container-full (a repeating or special layout may stay an own CSS grid, an own container may not)")
+        if contract and not soup.select(".l-container, .l-container-fluid, .l-container-full"):
+            W.append(f"component {cid}: no .l-container / .l-container-fluid / .l-container-full – a section sits in a platform container (spec change 39)")
+        elif soup.select(".l-container, .l-container-fluid, .l-container-full"): n_cont += 1
+        for el in soup.select("[class~=l-grid-area]"):
+            if el.find_parent(attrs={"data-sm-repeater": True}) or el.has_attr("data-sm-item"): W.append(f"component {cid}: .l-grid-area in a repeater – the inline column width would be the same in every row (wijziging 32); use an own CSS grid for repeating items")
+        # component CSS may not restyle .c-btn
+        for sl, decl in css_rules(css):
+            for s in sl:
+                lc = last_compound(s)
+                if not has_class(lc, "c-btn"): continue
+                hov_ = re.search(r":(hover|focus|focus-visible|active)\b", lc)
+                bad = [k for k in decl if k in BTN_PROPS or k.startswith("padding") or k == "border-radius" or k.startswith("border-") and k.endswith("radius")]
+                if hov_: F.append(f"component {cid}: {s} – hover/focus of .c-btn comes from the global stylesheet (stylesheet.json → buttons[] hover); motion goes in base.css")
+                elif bad: F.append(f"component {cid}: {s} sets {', '.join(sorted(bad))} on .c-btn – a component never sets background, color, padding or border-radius of a platform button (stylesheet.json → buttons[]; a new variant: base.css .c-btn[data-button-type=\"x\"])")
+        # buttons in the HTML
+        for el in soup.find_all(class_="c-btn"):
+            n_btn += 1; t = el.get("data-button-type")
+            submit = el.name == "button" and (el.get("type") == "submit" or el.has_attr("data-form-submit"))
+            if el.has_attr("data-button-mode"): pass   # reported above
+            if not t: W.append(f"component {cid}: .c-btn without data-button-type (primary, secondary or text)")
+            else:
+                known = btn_types or set(BTN_DESIGN) | set(BTN_GROUP)
+                variant = re.search(r"data-button-type=[\"']?%s[\"']?" % re.escape(t), base)
+                if t not in known and not variant: F.append(f"component {cid}: data-button-type=\"{t}\" is not a platform type ({', '.join(sorted(known))}) and has no .c-btn[data-button-type=\"{t}\"] in base.css")
+                if t in BTN_GROUP and c.get("type") not in ("header", "footer"): W.append(f"component {cid}: data-button-type=\"{t}\" is for header and footer groups only – use primary, secondary or text")
+                if t in BTN_DESIGN and (el.find_parent(attrs={"data-theme": "dark"}) is not None or (root is not None and root.get("data-theme") == "dark")): dark_types.add(t)
+            ip = el.get("data-icon-position")
+            if ip is not None and ip not in ("leading", "trailing"): F.append(f"component {cid}: data-icon-position=\"{ip}\" (leading or trailing)")
+            if ip and not el.find(class_="c-btn__icon"): W.append(f"component {cid}: data-icon-position without a .c-btn__icon")
+            if not submit:
+                li = el.parent; ul = li.parent if li is not None else None
+                if not (li is not None and "c-btn-item" in li.get("class", []) and ul is not None and "c-btn-group" in ul.get("class", [])): W.append(f"component {cid}: .c-btn outside ul.c-btn-group > li.c-btn-item (several buttons: never your own flex row)")
+            lab = el.find(class_="c-btn__label")
+            if lab is None and el.get_text(strip=True): W.append(f"component {cid}: the text of a .c-btn belongs in span.c-btn__label")
+            if el.name == "a" and el.has_attr("data-sm-field"):
+                fn = el["data-sm-field"]
+                if not fn.endswith("_link"): W.append(f"component {cid}: button link field '{fn}' – name it <name>_link (a button = <name>_link on the a.c-btn + <name>_text on the .c-btn__label)")
+                elif lab is None or not lab.has_attr("data-sm-field") or lab["data-sm-field"] != fn[:-5] + "_text": W.append(f"component {cid}: button '{fn}' has no .c-btn__label with data-sm-field=\"{fn[:-5]}_text\"")
+            elif el.name == "a" and not submit and not el.find_parent(attrs={"data-sm-field": True}) and not el.find_parent(attrs={"data-sm-menu": True}): W.append(f"component {cid}: button '{el.get_text(strip=True)[:30]}' has no fields – make it <name>_link + <name>_text so the client can edit it")
+    if "buttons" in st:
+        button_buttons_checks(st, ver, bool(contract), dark_types, tokens_root, F, W)
+    ok.append(f"platform classes {ver}: {n_btn} buttons (.c-btn), {n_cont} of {len(comps)} components in a platform container")
 
 HEX6 = r"#[0-9a-fA-F]{6}"
 PALETTE_SETTINGS = ("h", "s", "l", "dark-amount", "darkness", "dark-angle", "dark-saturation",
@@ -711,6 +890,7 @@ def main(pkg):
         cp_ = os.path.join(pkg, "components", cid_, "component.css"); hp_ = os.path.join(pkg, "components", cid_, "component.html")
         if os.path.exists(cp_): hover_checks(f"component {cid_}", open(cp_, encoding="utf-8").read(), open(hp_, encoding="utf-8").read() if os.path.exists(hp_) else "", W)
     theme_checks(pkg, comps, tokens_root, W)
+    platform_checks(pkg, sm, st, comps, tokens_root, F, W, ok)
     bjp = os.path.join(pkg, st.get("base_js") or "base.js")
     if os.path.exists(bjp):
         bj = open(bjp, encoding="utf-8").read()

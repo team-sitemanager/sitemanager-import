@@ -52,7 +52,8 @@ Components
 - [ ] no `id` on the root (anchor = `data-sm-anchor`); CSS (component and base.css) and JS never select on an id, only `[data-sm-comp]` and classes; no `>`/`+`/`~` between two components
 - [ ] `component.json → name` short (≤ ±30 characters), the explanation in `description`
 - [ ] every section, band or card with a dark/coloured background and light text has `data-theme="dark"`; a light surface with text inside it `data-theme="light"`
-- [ ] every `:hover`/`:focus-visible` of a link or button sets `color` and `text-decoration`; no Bootstrap 4 class names (`btn`, `card`, `lead`, `row`, `container`, `badge`, `nav`, `col-*`, …)
+- [ ] `sm-package.json` has `platform_classes`; sections sit in `.l-container*`; buttons are `.c-btn` (`data-button-type`, `ul.c-btn-group > li.c-btn-item`, `span.c-btn__label`), no own button class, no `.wrap`/own container, no legacy `.container/.row/.col-*`; `stylesheet.json → buttons[]` has `type` (no `class`), `dark` where a button sits on a dark surface; platform prefixes `c- l- u- s-` only for contract classes
+- [ ] every `:hover`/`:focus-visible` of a link (not a `.c-btn`) sets `color` and `text-decoration`; no Bootstrap 4 class names (`btn`, `card`, `lead`, `row`, `container`, `badge`, `nav`, `col-*`, …)
 - [ ] `base.js` starts after `DOMContentLoaded` and follows later `.reveal` elements (`MutationObserver` on `document.body`); `base.css` has no sums of different units outside `calc()`
 - [ ] every repeater item has the markup of the first item (same tags/classes/fields, only values differ; the first item has every field, optional ones empty + `:empty`); no inline `style` per item (index via `:nth-child()`)
 - [ ] a component that sets its own text colour without `data-theme` also colours its headings (`:is(h2,h3){color:inherit}`)

@@ -1,0 +1,33 @@
+/* platform-preview v0.5 – an APPROXIMATION of the platform's global stylesheet classes (boilerplate v0.5), used by build_preview.py
+   for preview/ only. The real CSS belongs to the platform and is not part of the package or the import: the look in the platform
+   can differ in detail. Token values below are preview defaults; buttons are generated from stylesheet.json → buttons[]. */
+:root{--container-width:1240px;--container-gutter:clamp(20px,4vw,48px);
+  --space-padding--xs:12px;--space-padding--sm:24px;--space-padding--md:32px;--space-padding--lg:48px;--space-padding--xl:72px;
+  --space-section--outer:clamp(48px,6vw,96px);--space-section--inner:clamp(40px,5vw,72px);
+  --radius-size--sm:4px;--radius-size--md:12px;--radius-size--lg:24px;--gap:var(--space-padding--md)}
+.l-container{width:100%;max-width:calc(var(--container-width) + 2 * var(--container-gutter));margin-inline:auto;padding-inline:var(--container-gutter)}
+.l-container-fluid{width:100%;padding-inline:var(--container-gutter)}
+.l-container-full{width:100%}
+.l-grid-wrapper{container-type:inline-size}
+.l-grid{display:flex;gap:var(--space-padding--md)}
+.l-grid-area{min-width:0}
+.l-grid[data-align-desktop="center"]{align-items:center}.l-grid[data-align-desktop="end"]{align-items:flex-end}
+.l-grid[data-justify-desktop="center"]{justify-content:center}.l-grid[data-justify-desktop="space-between"]{justify-content:space-between}
+.l-grid[data-direction-desktop="horizontal-reverse"]{flex-direction:row-reverse}
+@container (max-width:768px){.l-grid{flex-direction:column}.l-grid-area{width:100%!important}.l-grid[data-direction-tablet="vertical-reverse"]{flex-direction:column-reverse}}
+.l-content-container{display:flex;flex-direction:column;align-items:flex-start;gap:var(--gap)}
+.l-content-item{min-width:0;max-width:100%}
+.u-section-spacer{margin-bottom:var(--space-section--outer)}
+.c-text{max-width:100%}
+.c-btn-group{display:flex;flex-wrap:wrap;gap:12px;list-style:none;margin:0;padding:0}
+.c-btn-item{display:inline-flex}
+.c-btn{display:inline-flex;align-items:center;justify-content:center;gap:.6em;text-decoration:none;cursor:pointer;border:0;font:inherit;line-height:1.2;transition:background-color .2s,color .2s,border-color .2s,transform .2s}
+.c-btn:hover,.c-btn:focus-visible{text-decoration:none}
+.c-btn__label{display:inline}
+.c-btn__icon{display:inline-flex;align-items:center}
+.c-btn__icon i{font-style:normal;line-height:1}
+.c-btn__icon i[class*="arrow-right"]::before{content:"\2192"}
+.c-btn__icon i[class*="chevron-right"]::before{content:"\203A"}
+.c-btn[data-icon-position="leading"] .c-btn__icon{order:-1}
+.c-btn[data-button-type="text"]{background:none;color:inherit;padding:0;text-decoration:underline}
+.c-btn[data-button-type="text"]:hover{text-decoration:none}

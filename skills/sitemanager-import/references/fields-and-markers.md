@@ -6,7 +6,7 @@ The import turns `component.html` into a SiteManager code component: the **root*
 
 ```html
 <section data-sm-comp="services" class="reveal">        <!-- root = wrapper: no fields, no id -->
-  <div class="wrap services__head" data-sm-block="head">
+  <div class="l-container services__head" data-sm-block="head">
     <div class="eyebrow" data-sm-field="eyebrow">Onze diensten</div>
     <h2 data-sm-field="heading">Alles voor uw wagen, onder één dak</h2>
   </div>
@@ -53,7 +53,12 @@ Field names: `a-z0-9_`, unique per component, English (`title`, `intro`, `image`
 **Buttons** = link + text:
 
 ```html
-<a class="button" data-sm-field="cta_link" href="/contact"><span data-sm-field="cta_text">Maak een afspraak</span></a>
+<ul class="c-btn-group"><li class="c-btn-item" data-theme="inherit"><a class="c-btn" data-button-type="primary" data-sm-field="cta_link" href="/contact"><span class="c-btn__label" data-sm-field="cta_text">Maak een afspraak</span></a></li></ul>
+```
+
+The platform button `.c-btn` (`data-button-type` primary/secondary/text, optional `data-icon-position` leading/trailing with `div.c-btn__icon`); name the fields `<name>_link` + `<name>_text` and put `_text` on the `span.c-btn__label` (`extract_fields.py` warns otherwise). Never an own button class, never styling on `.c-btn` in a component: the look is `stylesheet.json → buttons[]` (`references/platform-classes/`).
+
+```html
 ```
 
 **Opening hours** as a repeater in a table:
@@ -104,7 +109,7 @@ with `{ "label": "Over ons", "anchor": "over-ons" }` in `menu[]`. The platform r
 
 ```html
 <header data-sm-comp="header" data-sm-layer="top">
-  <div data-sm-block="bar" class="bar"><div class="wrap bar__in">
+  <div data-sm-block="bar" class="bar"><div class="l-container bar__in">
     <a class="skip" href="#main" data-sm-skip-link>Naar de inhoud</a> …
 ```
 

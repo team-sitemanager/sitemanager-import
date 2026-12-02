@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.0.0-beta.3 – 2026-12-02
+Platform classes and buttons (spec change 39).
+- New: `references/platform-classes/v0.5/` (`platform-classes.md` = the contract incl. the rules for the skill, `platform-classes.json` = machine-readable class/attribute/variable lists). The contract is per boilerplate version; the skill reads the version from `sm-package.json → platform_classes` (required, e.g. `"0.5"`). An unknown version skips the class checks (warning).
+- Components use the global-stylesheet classes when they exist: layout in `.l-container*` with `.l-content-container > .l-content-item` or `.l-grid-wrapper > .l-grid > .l-grid-area`; an own CSS grid stays allowed for repeating items and special layouts (tokens `--space-padding--*`, `--radius-size--*`, `--container-width`, `--color-*`), an own container and legacy `.container/.row/.col-*` do not.
+- Buttons are `.c-btn` (`data-button-type` primary/secondary/text, `data-icon-position`) in `ul.c-btn-group > li.c-btn-item`, label in `span.c-btn__label`, fields `<name>_link` + `<name>_text`. A component never sets background, colour, padding, radius or hover on `.c-btn`; a missing variant goes in `base.css` as `.c-btn[data-button-type="x"]`.
+- `stylesheet.json → buttons[]`: `class` is gone, new `type`; `background`/`color`/`hover{background,color}` for the light theme, optional `dark`; tokens allowed.
+- `check_package.py`: platform checks (manifest `platform_classes`, platform container per section, no own container/button class, button markup and `data-button-type`, header/footer-only types, `buttons[]` with `type` and `dark` on dark surfaces, platform prefixes `c- l- u- s-` only for contract classes); `.c-btn` is excluded from the hover/focus check.
+- `check_migration.py` rule 13 and `references/migration-rules.md`: platform buttons. `extract_fields.py`: warns for a button without `span.c-btn__label` / `_text` name.
+- `build_preview.py` + `assets/platform-preview-v0.5.css`: preview-only approximation of the platform classes, tokens and buttons (from `stylesheet.json → buttons[]`), so the preview looks like the platform without being part of the package.
+- `SKILL.md`, `references/spec-summary.md`, `fields-and-markers.md`, `checklist.md` updated.
+
 ## 2.0.0-beta.2 – 2026-12-01
 - Custom swatches in the Color Palette: only a colour with `palette` becomes a colour scale (family, max 10); every other `#RRGGBB` colour becomes a swatch `--color-swatch-<token>` (exact, no shades, max 20; without palette roles only the `editor`/`editor_defaults`/`surface` colours). Text-editor colours are always exact. `references/spec-summary.md`, `fields-and-markers.md`, `checklist.md`, `SKILL.md` (step 4, things that go wrong).
 - `color` fields may take a token of `colors[]` (`--red-deep` or `var(--red-deep)`): the import links the field to the colour scale (shade 500) or swatch, so it follows the palette; a `#RRGGBB` stays a fixed colour.

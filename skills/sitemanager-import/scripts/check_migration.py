@@ -101,10 +101,15 @@ def main(path, md=False):
     gf = s.find("link", href=re.compile(r"^https://fonts\.(googleapis|bunny)\.")); ff = re.search(r"@font-face[^}]*woff2", css, re.S)
     bodyfont = re.search(r"(^|[}\s,])body\s*\{[^}]*font(-family)?\s*:", css)
     r(12, "OK" if (gf or ff) and bodyfont else "FAIL", f"fonts via {'Google Fonts (https)' if gf else '@font-face woff2' if ff else 'nothing found'}; body text style on body: {'yes' if bodyfont else 'no'}")
-    # 13 buttons
-    btns = s.select("a.button, a.btn, button"); variants = sorted({c for b in btns for c in b.get("class", []) if c.startswith(("button--", "btn--"))})
-    hov = re.search(r"\.(button|btn)[^{]*:hover", css) or re.search(r"button[^{]*:hover", css); foc = ":focus-visible" in css
-    r(13, "OK" if (not btns) or (hov and foc) else "FAIL", f"{len(btns)} buttons (a.button / button), variants: {', '.join(variants) or 'base only'}; :hover {'yes' if hov else 'no'}, :focus-visible {'yes' if foc else 'no'}")
+    # 13 buttons: platform buttons .c-btn (spec change 39); the look (variants, :hover, :focus-visible) comes from the platform's global stylesheet
+    pb = s.select(".c-btn"); btns = s.select("a.button, a.btn, button") if not pb else pb
+    if pb:
+        types = sorted({b.get("data-button-type") or "?" for b in pb})
+        r(13, "OK" if "?" not in types else "FAIL", f"{len(pb)} platform buttons (.c-btn), data-button-type: {', '.join(types)}; look, hover and focus come from the platform's global stylesheet (stylesheet.json → buttons[])")
+    else:
+        variants = sorted({c for b in btns for c in b.get("class", []) if c.startswith(("button--", "btn--"))})
+        hov = re.search(r"\.(button|btn)[^{]*:hover", css) or re.search(r"button[^{]*:hover", css); foc = ":focus-visible" in css
+        r(13, "OK" if (not btns) or (hov and foc) else "FAIL", f"{len(btns)} buttons (a.button / button), variants: {', '.join(variants) or 'base only'}; :hover {'yes' if hov else 'no'}, :focus-visible {'yes' if foc else 'no'}")
     # 14 forms
     forms = s.find_all("form"); p14 = []
     ifr = [i.get("src", "") for i in s.find_all("iframe") if re.search(r"form|typeform|jotform|hubspot|mailchimp", i.get("src", ""), re.I)]
