@@ -8,6 +8,7 @@ The full spec is maintained by SiteManager; this summary covers everything a pac
 - [sm-package.json](#sm-packagejson)
 - [pages/<slug>.json](#pagesslugjson)
 - [components/<id>/](#componentsid)
+- [Forms](#forms)
 - [media.json](#mediajson)
 - [stylesheet.json](#stylesheetjson)
 - [Zip](#zip)
@@ -173,6 +174,27 @@ Building Instructions:
 - `effect` (premium only): see `effect-contract.md`.
 - `integrations`: names of `sm-package.json → integrations` whose embed field is in this component.
 
+### Forms
+
+A form of the site (contact, request, quote) is a field of type `form` (spec change 43, with the additions of 44). Marker in `component.html`: `<form data-sm-form="<name>">` in a block – details and markup in `fields-and-markers.md#forms`. `extract_fields.py` writes the field from the HTML:
+
+```json
+{ "name": "contact", "type": "form",
+  "recipient": "info@garagevoorbeeld.be", "subject": "Vraag via de website", "submit": "Verstuur",
+  "success": "Bedankt voor uw bericht.", "error": "Uw bericht kon niet verstuurd worden.", "redirect": "page:bedankt", "copy_to_visitor": false,
+  "fields": [ { "type": "text", "label": "Voornaam", "required": true, "width": 50, "autocomplete": "given-name" },
+              { "type": "email", "label": "E-mail", "required": true, "width": 50 },
+              { "type": "select", "label": "Onderwerp", "placeholder": "Maak een keuze", "options": ["Onderhoud", "Banden"] },
+              { "type": "textarea", "label": "Uw vraag" } ] }
+```
+
+- `fields` (required, in order): `type` = `text` | `email` | `tel` | `number` | `date` | `url` | `textarea` | `select` | `radio` | `checkbox`; `label` (required); optional `required` (boolean), `width` (100, 75, 66, 50, 33, 25), `placeholder`, `autocomplete` (an option of the platform), `options` (required for select/radio/checkbox: a list, each item a string or an object per language code; plain text, no links), `layout` (`row` | `column`, radio/checkbox). **Exactly one `email`** (the reply-to of the mail).
+- Optional settings: `recipient` (one e-mail address; fill in the client's address – without it the import sends to the address of the brand information, otherwise to the user who imports, and reports it in Checks and report), `subject`, `submit`, `success`, `error`, `redirect` (`page:<slug>` or an https URL; then the visitor goes there instead of seeing `success`), `copy_to_visitor` (boolean).
+- Texts (`label`, `placeholder`, options, `subject`, `submit`, `success`, `error`) may be an object per language code.
+- **Per page**: `pages/<slug>.json → components[].fields.<name>` = an object that overrides `recipient`, `subject`, `submit`, `success`, `error`, `redirect`, `copy_to_visitor` or `fields` for that placement (e.g. another recipient). Without it the placement uses the component.
+- **What the import does**: it replaces the `<form>` by the form of the platform (structure of Cody's forms: token fields, Form fields with one row per field, Form actions with the Mail action, SM_Form, the captcha of the project when installed) and keeps only the classes of the `<form>`. The field markup of the package is **not** kept: style forms only through the form classes of `references/platform-classes/` and the `<form>` element. The client edits the fields and the recipient in the CMS (Form fields / Form actions).
+- **Not allowed** (check_package errors): no or more than one `email`; another type (`file`, `password`, `time`, hidden …); select/radio/checkbox without options; a form in a repeater, in an inline element or `data-sm-form` not on a `<form>`; a `<form>` without `data-sm-form`; more than one form per component; markers inside the form; an `action` or own submit JS; a form of an external service in an iframe (also in `integrations[].code`); own field names starting with `form_`. Warnings: no `recipient`; a link in an option (becomes plain text); a width or autocomplete the platform lacks; more than ±20 own fields next to a form (the import saves at most 40 field actions at once and stops with an error above that).
+
 ## media.json
 
 A JSON array:
@@ -271,8 +293,8 @@ Made by `make_zip.py`: `sm-package.json` in the zip root (no wrapping folder), w
 
 ## What the import does with it
 
-The user uploads the zip as a file source in the project (AI Setup → Sources) and runs the import view step by step: **A languages** → **B pages and menu** (+ SEO, Open Graph, JSON-LD, redirects) → **C stylesheet** → **D media** (albums, logo, favicon) → **E components** (code components with wrapper, blocks, fields, CSS/JS, libraries) → **F placement** (content per page, header/footer as page components in the layout, integrations) → **G check + AI translation**. Each step opens when the previous one is done. Steps that are not built yet on the platform show "Later".
+The user uploads the zip as a file source in the project (AI Setup → Sources) and runs the import view step by step: **A languages** → **B pages and menu** (+ SEO, Open Graph, JSON-LD, redirects) → **C stylesheet** → **D media** (albums, logo, favicon) → **E components** (code components with wrapper, blocks, fields, CSS/JS, libraries, forms) → **F placement** (content per page, header/footer as page components in the layout, integrations) → **G check + AI translation**. Each step opens when the previous one is done. Steps that are not built yet on the platform show "Later".
 
 ## Not in the spec yet
 
-Describe these in `report.md` instead of inventing keys: forms (fields, required, recipient), more than one old URL per page, collections (`collections[]`, spec v3), sitewide libraries.
+Describe these in `report.md` instead of inventing keys: more than one old URL per page, collections (`collections[]`, spec v3), sitewide libraries, form actions other than Mail (a newsletter or CRM link: the client adds them in the CMS). Forms themselves are in the spec since change 43 ([Forms](#forms)).

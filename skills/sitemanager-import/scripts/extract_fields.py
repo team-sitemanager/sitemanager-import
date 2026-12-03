@@ -12,13 +12,24 @@ Internal link values (paths such as /, /diensten/banden, /contact#form) become p
 the href in component.html stays a path so the preview works.
 Buttons (spec change 39) are two fields: <name>_link on the <a class="c-btn"> (link) and <name>_text on its <span class="c-btn__label"> (text);
 a button without them, or with other names, is reported. Kept from an earlier run: label, help, row_label
-(per field and repeater sub-field) and the component's block_labels."""
+(per field and repeater sub-field) and the component's block_labels.
+Forms (spec change 43/44): a <form data-sm-form="<name>"> becomes one field {"name", "type": "form", "fields": [...], recipient,
+subject, submit, success, error, redirect, copy_to_visitor}. Per control (input/select/textarea; radio and checkbox per group):
+type, label (<label for>, <legend> or .s-label), required, width (style="--width: 50%"), placeholder, autocomplete, options,
+layout (s-flexdir--row = "row"). Settings from attributes on the <form>: data-sm-recipient, data-sm-subject, data-sm-success,
+data-sm-error (or data-msg-success/-error on .s-form__msg), data-sm-redirect (a path becomes page:<slug>), data-sm-copy-to-visitor;
+submit = the label of the submit button. A text per language already in component.json is kept while its primary-language text
+is unchanged; a setting without an attribute keeps its earlier value. A placement keeps its own override object for the form."""
 import json, os, sys, re, unicodedata
 from bs4 import BeautifulSoup, Tag
 
 INLINE_OK = {"em", "br", "strong", "small", "span", "a"}
 INTEG = {}
 KEEP = ("label", "help", "row_label")
+PRIMARY = [None]
+FORM_SETTINGS = (("recipient", "data-sm-recipient"), ("subject", "data-sm-subject"), ("success", "data-sm-success"),
+                 ("error", "data-sm-error"), ("redirect", "data-sm-redirect"), ("copy_to_visitor", "data-sm-copy-to-visitor"))
+NO_FIELD_INPUT = {"hidden", "submit", "button", "reset", "image"}
 PAGES = {}   # internal path -> page slug
 
 def slugify(t):
@@ -96,6 +107,8 @@ def fields_in(scope, idx, err, cid, include_self=False):
                 if p.has_attr("data-sm-repeater") or p.has_attr("data-sm-item"): skip = True; break
                 p = p.parent
             if skip: continue
+        if el.find_parent(attrs={"data-sm-form": True}):
+            err.append(f"{cid}: field '{el.get('data-sm-field')}' is inside the form – the import replaces the whole <form>, so fields inside it are lost"); continue
         n = el["data-sm-field"]; t, v = field_of(el, idx, err, cid)
         if n in out:
             if out[n] != (t, v): err.append(f"{cid}: field '{n}' occurs more than once with a different value")
@@ -109,6 +122,7 @@ def component_fields(html, idx, err, cid):
     for n, (t, v) in fields_in(root, idx, err, cid).items():
         defs.append({"name": n, "type": t}); vals[n] = v
     for rep in root.find_all(attrs={"data-sm-repeater": True}):
+        if rep.find_parent(attrs={"data-sm-form": True}): err.append(f"{cid}: repeater '{rep['data-sm-repeater']}' is inside the form (lost in the import)"); continue
         n = rep["data-sm-repeater"]; items = rep.find_all(attrs={"data-sm-item": True}, recursive=False) or rep.find_all(attrs={"data-sm-item": True})
         sub, rows = {}, []
         for it in items:
@@ -131,6 +145,149 @@ def button_notes(html, cid, warn):
         elif fn and not fn.endswith("_link"): warn.append(f"{cid}: button link field '{fn}' – name it <name>_link")
         elif fn and (lab is None or lab.get("data-sm-field") != fn[:-5] + "_text"): warn.append(f"{cid}: button '{fn}' lacks span.c-btn__label with data-sm-field=\"{fn[:-5]}_text\"")
         if lab is not None and lab.has_attr("data-sm-field") and not lab["data-sm-field"].endswith("_text"): warn.append(f"{cid}: button label field '{lab['data-sm-field']}' – name it <name>_text")
+
+# ---------- forms (spec change 43/44) ----------
+def ftext(el):
+    return re.sub(r"\s+", " ", el.get_text(" ", strip=True)).replace(" ,", ",").replace(" .", ".").strip() if el is not None else ""
+
+def is_required(el):
+    return el.has_attr("required") or el.get("aria-required") == "true" or el.get("data-necessity") == "required"
+
+def field_unit(ctl, form):
+    for p in ctl.parents:
+        if p is form or p is None: return None
+        if "s-field__wrapper" in (p.get("class") or []) or p.name == "fieldset": return p
+    return None
+
+def label_of(ctl, unit, form):
+    if ctl.get("id"):
+        l = form.find("label", attrs={"for": ctl["id"]})
+        if l is not None: return ftext(l)
+    if unit is not None:
+        l = unit.find("legend") or unit.find(class_="s-label") or unit.find("label")
+        if l is not None and not l.find(["input", "select", "textarea"]): return ftext(l)
+    l = ctl.find_parent("label")
+    if l is not None: return ftext(l)
+    return ctl.get("aria-label", "").strip()
+
+def option_of(ctl):
+    """Text of a radio/checkbox option: its <label> without the input; a link is kept as HTML (check_package warns)."""
+    l = ctl.find_parent("label")
+    if l is None and ctl.get("id"):
+        l = ctl.find_parent("form").find("label", attrs={"for": ctl["id"]}) if ctl.find_parent("form") else None
+    if l is None: return ctl.get("value", "")
+    if l.find("a"):
+        parts = [str(c) for c in l.contents if not (isinstance(c, Tag) and c.name == "input")]
+        return re.sub(r"\s+", " ", "".join(parts)).strip()
+    return ftext(l)
+
+def width_of(unit, ctl):
+    for el in (ctl, unit):
+        if el is None: continue
+        if el.get("data-sm-width"): v = el["data-sm-width"].rstrip("%")
+        else:
+            m = re.search(r"--width\s*:\s*([\d.]+)\s*%?", el.get("style", ""))
+            if not m: continue
+            v = m.group(1)
+        try: n = float(v)
+        except ValueError: return None
+        if abs(n - 66.66) < 0.7: n = 66
+        if abs(n - 33.33) < 0.7: n = 33
+        return int(n) if n == int(n) else n
+    return None
+
+def same_primary(old, new):
+    if isinstance(old, dict): return PRIMARY[0] is not None and old.get(PRIMARY[0]) == new
+    return False
+
+def keep_lang(new, old):
+    """A text per language from the earlier component.json stays while the primary-language text is the same."""
+    if isinstance(new, list) and isinstance(old, list) and len(new) == len(old):
+        return [o if same_primary(o, n) else n for n, o in zip(new, old)]
+    return old if same_primary(old, new) else new
+
+def form_field(form, name, old, err, warn, cid):
+    controls, groups, out = [], {}, []
+    for ctl in form.find_all(["input", "select", "textarea"]):
+        if ctl.name == "input" and (ctl.get("type") or "text").lower() in NO_FIELD_INPUT: continue
+        if ctl.find_parent("template"): continue
+        typ = ctl.name if ctl.name in ("select", "textarea") else (ctl.get("type") or "text").lower()
+        unit = field_unit(ctl, form)
+        if typ in ("radio", "checkbox"):
+            key = (typ, id(unit) if unit is not None else ctl.get("name") or id(ctl))
+            if key in groups: groups[key]["ctls"].append(ctl); continue
+            groups[key] = {"type": typ, "unit": unit, "ctls": [ctl]}; controls.append(groups[key]); continue
+        controls.append({"type": typ, "unit": unit, "ctls": [ctl]})
+    for c in controls:
+        ctl, unit, typ = c["ctls"][0], c["unit"], c["type"]
+        if typ in ("radio", "checkbox"):
+            lab = ""
+            if unit is not None:
+                l = unit.find("legend") or unit.find(class_="s-label")
+                lab = ftext(l) if l is not None and not l.find("input") else ""
+            if not lab and len(c["ctls"]) == 1: lab = re.sub(r"<[^>]+>", "", option_of(ctl)).strip()   # a single consent box without a legend
+            d = {"type": typ, "label": lab}
+            if any(is_required(x) for x in c["ctls"]): d["required"] = True
+            w = width_of(unit, ctl)
+            if w is not None and w != 100: d["width"] = w
+            d["options"] = [option_of(x) for x in c["ctls"]]
+            if unit is not None and (unit.select_one(".s-flexdir--row") or "s-flexdir--row" in (unit.get("class") or []) or unit.get("data-sm-layout") == "row"): d["layout"] = "row"
+        else:
+            d = {"type": typ, "label": label_of(ctl, unit, form)}
+            if is_required(ctl): d["required"] = True
+            w = width_of(unit, ctl)
+            if w is not None and w != 100: d["width"] = w
+            if ctl.get("placeholder"): d["placeholder"] = ctl["placeholder"]
+            if typ == "select":
+                opts = []
+                for i, o in enumerate(ctl.find_all("option")):
+                    if o.get("value") == "" and (i == 0 or o.has_attr("disabled") or o.has_attr("hidden")):
+                        if ftext(o): d["placeholder"] = ftext(o)   # "Maak een keuze" = the placeholder of the dropdown
+                        continue
+                    opts.append(ftext(o))
+                d["options"] = opts
+            if ctl.get("autocomplete") and typ != "email": d["autocomplete"] = ctl["autocomplete"]
+        if not d["label"]: err.append(f"{cid}: form '{name}', field {len(out) + 1} ({typ}) has no label (<label for>, <legend> or .s-label)")
+        out.append(d)
+    # texts per language from the earlier run
+    oldf = (old or {}).get("fields") or []
+    for i, d in enumerate(out):
+        if i < len(oldf) and isinstance(oldf[i], dict) and oldf[i].get("type") == d["type"]:
+            for k in ("label", "placeholder", "options"):
+                if k in d and k in oldf[i]: d[k] = keep_lang(d[k], oldf[i][k])
+    f = {"name": name, "type": "form", "fields": out}
+    for k in KEEP:
+        if old and k in old: f[k] = old[k]
+    sub = next((b for b in form.find_all("button") if (b.get("type") or "submit").lower() == "submit"), None) or form.find("input", attrs={"type": "submit"})
+    msg = form.find(class_="s-form__msg")
+    for key, attr in FORM_SETTINGS:
+        v = form.get(attr)
+        if v is None and msg is not None and key in ("success", "error"): v = msg.get("data-msg-" + key)
+        if v is None:
+            if old and key in old: f[key] = old[key]
+            continue
+        if key == "copy_to_visitor": v = v.strip().lower() in ("", "true", "1", "yes")
+        elif key == "redirect": v = to_page(v.strip(), warn, f"{cid}.{name}.redirect")
+        else: v = keep_lang(v.strip(), (old or {}).get(key))
+        f[key] = v
+    if sub is not None:
+        lab = sub.find(class_="c-btn__label")
+        st = ftext(lab or sub) if sub.name == "button" else sub.get("value", "")
+        if st: f["submit"] = keep_lang(st, (old or {}).get("submit"))
+    elif old and "submit" in old: f["submit"] = old["submit"]
+    order = ["name", "type", "label", "help", "recipient", "subject", "submit", "success", "error", "redirect", "copy_to_visitor", "fields"]
+    return {k: f[k] for k in order if k in f}
+
+def component_forms(html, old_defs, err, warn, cid):
+    root = BeautifulSoup(html, "html.parser").find(True)
+    olds = {d.get("name"): d for d in old_defs if d.get("type") == "form"}
+    out = []
+    for form in root.find_all(attrs={"data-sm-form": True}):
+        n = form["data-sm-form"]
+        if form.find_parent(attrs={"data-sm-repeater": True}) or form.find_parent(attrs={"data-sm-item": True}):
+            err.append(f"{cid}: form '{n}' is in a repeater – a form is only possible in a block of the component"); continue
+        out.append(form_field(form, n, olds.get(n), err, warn, cid))
+    return out
 
 def keep_meta(new, old):
     """Copy label/help/row_label of the earlier component.json (also for repeater sub-fields)."""
@@ -159,6 +316,7 @@ def main(pkg):
     idx = media_index(pkg); err = []; per = {}; warn = []
     sm = json.load(open(os.path.join(pkg, "sm-package.json"), encoding="utf-8"))
     PAGES.clear(); PAGES.update(page_paths(sm))
+    PRIMARY[0] = next((l["code"] for l in sm.get("languages", []) if l.get("primary")), None)
     INTEG.update({i["name"]: i.get("code", "") for i in sm.get("integrations", []) if i.get("type") == "embed"})
     for cid in sorted(os.listdir(os.path.join(pkg, "components"))):
         cdir = os.path.join(pkg, "components", cid); cj = os.path.join(cdir, "component.json")
@@ -176,7 +334,8 @@ def main(pkg):
                 for s in d["fields"]:
                     if s["type"] == "image" and d["name"] + "." + s["name"] in alb: s["album"] = alb[d["name"] + "." + s["name"]]
             d["default"] = vals[d["name"]]
-        comp["fields"] = defs
+        forms = component_forms(html_, comp.get("fields", []), err, warn, cid)
+        comp["fields"] = defs + forms
         json.dump(comp, open(cj, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
         per[cid] = (comp, vals)
     for f in sorted(os.listdir(os.path.join(pkg, "pages"))):
@@ -185,10 +344,14 @@ def main(pkg):
             cid = pl["component"].split("/")[-1]
             if cid not in per: err.append(f"{f}: component {cid} does not exist"); continue
             if per[cid][0].get("type") in ("header", "footer"): err.append(f"{f}: component {cid} (type {per[cid][0]['type']}) – layout component (sm-package.json → layout), not on a page"); continue
-            pl["fields"] = per[cid][1]
+            forms = [d["name"] for d in per[cid][0]["fields"] if d["type"] == "form"]
+            old = pl.get("fields") or {}
+            pl["fields"] = dict(per[cid][1])
+            for n in forms:
+                if isinstance(old.get(n), dict): pl["fields"][n] = old[n]   # the page's own override (recipient, subject, ...)
         json.dump(page, open(pj, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
     for c, (comp, _) in per.items():
-        print(f"{c:10s} {len(comp['fields']):2d} fields: " + ", ".join(d["name"] + ("[]" if d["type"] == "repeater" else "") for d in comp["fields"]))
+        print(f"{c:10s} {len(comp['fields']):2d} fields: " + ", ".join(d["name"] + ("[]" if d["type"] == "repeater" else f"{{form: {len(d['fields'])}}}" if d["type"] == "form" else "") for d in comp["fields"]))
     for w in warn: print("⚠", w)
     if err: print("ERRORS:"); [print(" -", x) for x in err]; sys.exit(1)
     print("OK")

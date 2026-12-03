@@ -131,6 +131,26 @@ def main(pkg):
             if root.find(attrs={"data-sm-languages": True}): note.append("languages = [:swlangmenu:]")
             w(f"| {i} | {c['name']} (`{c['id']}`) | {c['type']} | {', '.join(blocks)} | {len(c['fields'])}: {', '.join(fd)} | " + (f"{e['name']} (fallback: {e.get('fallback') or e.get('poster')})" if e else "–") + f" | {'; '.join(note) or '–'} |")
         w("")
+    forms = []
+    for p in sm["pages"]:
+        if p["status"] != "built": continue
+        for pl in J(p["file"])["components"]:
+            c = json.load(open(os.path.join(pkg, pl["component"], "component.json"), encoding="utf-8"))
+            for d in c.get("fields", []):
+                if d.get("type") == "form": forms.append((p, c, d, (pl.get("fields") or {}).get(d["name"]) or {}))
+    if forms:
+        w("### Forms (spec change 43: the form of the platform, built without AI)")
+        for p, c, d, ov in forms:
+            g = lambda k: ov.get(k, d.get(k))
+            fl = ov.get("fields") or d.get("fields") or []
+            fs = ", ".join(f"{tx(x.get('label'))} ({x.get('type')}{', required' if x.get('required') else ''}{', ' + str(x['width']) + '%' if x.get('width') else ''}" + (f": {' / '.join(tx(o) for o in x.get('options', []))}" if x.get("options") else "") + ")" for x in fl)
+            w(f"- [ ] page **{tx(p['title'])}**, component **{c.get('name')}** (`{c['id']}`), form `{d['name']}`: Form fields has {len(fl)} rows in this order: {fs}")
+            rec = g("recipient")
+            w(f"- [ ] Form actions: Mail to **{rec}** (from the package)" if rec else "- [ ] Form actions: Mail to the address of the brand information, otherwise the user who imported (not in the package: Checks and report shows it under Forms)")
+            extra = ['subject "' + tx(g('subject')) + '"' if g("subject") else "", 'button "' + tx(g('submit')) + '"' if g("submit") else "", f"thank-you page {g('redirect')}" if g("redirect") else "", "copy to the visitor" if g("copy_to_visitor") else ""]
+            if any(extra): w("- [ ] " + ", ".join(x for x in extra if x))
+            w("- [ ] the published page sends the form (sendmail.php answers `done`), the message after sending appears" + ((': "' + tx(g('success')) + '"') if g("success") else ""))
+        w("")
     w("### Integrations")
     for i in sm["integrations"]:
         w(f"- [ ] **{i['name']}** ({i.get('purpose', '')}): " + (f"embed in `{i.get('field', i.get('placement'))}`, code unchanged" if i["type"] == "embed" else f"link {i.get('url')}" + (f" in {', '.join(i.get('used_in', []))}" if i.get("used_in") else "")))

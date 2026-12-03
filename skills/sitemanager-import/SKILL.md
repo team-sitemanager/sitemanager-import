@@ -1,11 +1,11 @@
 ---
 name: sitemanager-import
-description: Build and check a SiteManager import package (spec sm-package/2) – turn a finished website design or existing HTML into a zip that SiteManager imports without AI work, with languages, pages and menu, SEO per page, stylesheet, media albums, code components with editable fields, integrations and optional effects. Use this whenever someone wants to import a website into SiteManager – migrating an existing site or bringing in a newly designed one –, prepare a package or zip for the SiteManager import, convert HTML into SiteManager components or add data-sm-field markers, write sm-package.json / media.json / stylesheet.json, or check, fix or zip an existing import package, even if they only say "make this site ready for SiteManager" or "why does my package fail the import".
+description: Build and check a SiteManager import package (spec sm-package/2) – turn a finished website design or existing HTML into a zip that SiteManager imports without AI work, with languages, pages and menu, SEO per page, stylesheet, media albums, code components with editable fields, contact forms, integrations and optional effects. Use this whenever someone wants to import a website into SiteManager – migrating an existing site or bringing in a newly designed one –, prepare a package or zip for the SiteManager import, convert HTML into SiteManager components or add data-sm-field markers, write sm-package.json / media.json / stylesheet.json, or check, fix or zip an existing import package, even if they only say "make this site ready for SiteManager" or "why does my package fail the import".
 ---
 
 # SiteManager import package
 
-An import package is one folder (uploaded as a zip) per client that the SiteManager import turns into a working project step by step (only projects on boilerplate v1, or boilerplate v0.5 with page components in the header/footer; nothing else is supported): A languages, B pages and menu (+ SEO), C stylesheet (+ colour palette and text-editor colours), D media, E components, F placement and content (incl. coloured words in texts), G checks and report (+ AI translation). Everything that is decided (structure, texts, images, albums, style, code, effects) is written down in files, so the platform executes it instead of guessing. The spec `sm-package/2` is the contract between this skill and the import: the package must follow it exactly, and the skill never invents keys the import does not know.
+An import package is one folder (uploaded as a zip) per client that the SiteManager import turns into a working project step by step (only projects on boilerplate v1, or boilerplate v0.5 with page components in the header/footer; nothing else is supported): A languages, B pages and menu (+ SEO), C stylesheet (+ colour palette and text-editor colours), D media, E components (+ forms), F placement and content (incl. coloured words in texts), G checks and report (+ AI translation). Everything that is decided (structure, texts, images, albums, style, code, effects) is written down in files, so the platform executes it instead of guessing. The spec `sm-package/2` is the contract between this skill and the import: the package must follow it exactly, and the skill never invents keys the import does not know.
 
 This skill does **not** design the website. Its input is a design that is already finished (HTML/CSS/JS, a design tool export, or an existing site's HTML) plus the facts about the client. Its output is a valid package, a preview built from the package, the checks, a zip and a test plan.
 
@@ -15,6 +15,7 @@ This skill does **not** design the website. Its input is a design that is alread
 |---|---|
 | The package layout and every file's keys | `references/spec-summary.md` (always, before writing JSON) |
 | Marking fields, blocks, repeaters, logo, menu in `component.html` | `references/fields-and-markers.md` |
+| A contact or request form (`<form data-sm-form>`) | `references/fields-and-markers.md#forms` and `references/spec-summary.md#forms` |
 | Effects (canvas/WebGL/heavy animation) | `references/effect-contract.md` (only if the design has them) |
 | Platform classes (layout containers, grid, buttons, tokens) of the project's boilerplate version | `references/platform-classes/v<version>/platform-classes.md` (the version in `sm-package.json → platform_classes`; read it before writing any component HTML) |
 | The 18 migration rules the HTML must meet | `references/migration-rules.md` |
@@ -24,7 +25,7 @@ This skill does **not** design the website. Its input is a design that is alread
 ## Before you start: gather the inputs
 
 1. **The design**: the HTML page(s) with CSS and JS, and where the image files live. If only a URL of the current site exists, read it page by page (structure, texts, image URLs, menu, meta, integrations).
-2. **The facts**: client name, domain, primary language (+ other languages), the sitemap (which pages exist, which are built now and which are placeholders), old URLs that need a redirect, integrations (booking widgets, ordering links, maps).
+2. **The facts**: client name, domain, primary language (+ other languages), the sitemap (which pages exist, which are built now and which are placeholders), old URLs that need a redirect, integrations (booking widgets, ordering links, maps), forms (fields, which are required, and the e-mail address that receives them).
 3. **Mode and level**: `mode` = `move-and-improve` (an existing site is migrated) or `build` (no old site); `level` = `standard` (CSS animations only) or `premium` (effect recipes). Ask if it is not clear; default is `standard`.
 
 When a fact is unknown (opening hours, a review score, an address detail), leave it out and list it as a question in `report.md`. Never make facts up: the package goes live as the client's website.
@@ -41,6 +42,7 @@ Split every page into **header**, **sections** and **footer** (migration rules 1
 - the **blocks**: every direct child of the component root gets `data-sm-block="<name>"`.
 - the **fields**: every text, image, link, button, list the client must be able to edit. Buttons are two fields (`<name>_link` + `<name>_text`) on the platform button (`.c-btn`, see step 2). Repeating items (cards, opening hours, reviews) are a **repeater**.
 - whether the header lies over the hero (`over_hero: true`), and anchors for one-pagers (`data-sm-anchor` on the root, `menu[].anchor`).
+- **forms**: a contact or request form of the site is a `<form data-sm-form="<name>">` in its own component (one form per component, few other fields: heading, intro, a note). A form of an external service in an iframe is rebuilt as a platform form.
 
 Check the HTML against `references/migration-rules.md` now and fix structure problems in the design before you split it (one h1 in the hero, each section starts with one h2, all text in the HTML, images as `<img>` with alt/width/height, tokens in `:root`, …). Fixing later means fixing in many components.
 
@@ -55,7 +57,11 @@ For each component create `components/<id>/` (`id` = English slug, `a-z0-9-`):
 - `component.json` – `id`, `name` (human name, client's language), `kind: "code"`, `type`, `over_hero`, `description`, `files`, `albums` (field → album slug), `effect` (or none), `libraries` (names from the SiteManager catalogue, never CDN URLs), `integrations`. Leave `fields` empty: step 7 fills it.
 - `component.json → ai_instructions` for every **content** component (not header/footer): English, generic, the platform format `Purpose:` / `Usage Context:` (`* Use when:` 3–5 bullets, `* Do not use when:` 2–4) / `Building Instructions:` (2–5 bullets), ≤ 320 words, plain ASCII. Write them now, while the design decisions are fresh: they are the only place where the fixed number of rows, text lengths, image ratios and heading levels reach the AI that later builds other pages with this component. No client, brand or current content; no class names. A signature piece that must never be placed elsewhere gets `"do_not_use"`. Format and example: `references/spec-summary.md#ai_instructions`.
 
-Logo and menu are **not** fields: mark the logo wrapper of the navigation (header) with `data-sm-logo` and the menu list with `<ul data-sm-menu>`; the platform inserts the site logo and the menu tree. Write the menu in the markup of the platform's menu template (`a.c-nav__item`, submenu `div.c-nav__sub > ul`; `build_preview.py --menu` prints it) and style those classes; the header JS marks the active page. Platform rules (`references/fields-and-markers.md`): no `id` on the root and never select on an id in CSS/JS (use `[data-sm-comp]` and classes; anchors = `data-sm-anchor`); repeaters only in block elements, text fields on a `div` with a class rather than a `p`; skip link `data-sm-skip-link`; the hero root `data-sm-hero`; links to pages are link fields (`page:<slug>` in the values); optional `label`/`help`/`row_label`/`block_labels` for the CMS form. A logo elsewhere (footer) is an image field (`<img data-sm-field="logo" …>`) with its own media item, unless it shows exactly the site logo. Widgets (reservations, booking, maps) are never coded into a component: they become an empty `embed` field `<div data-sm-field="…" data-sm-integration="<name>"></div>` with the original code in `sm-package.json → integrations[].code`.
+Logo and menu are **not** fields: mark the logo wrapper of the navigation (header) with `data-sm-logo` and the menu list with `<ul data-sm-menu>`; the platform inserts the site logo and the menu tree. Write the menu in the markup of the platform's menu template (`a.c-nav__item`, submenu `div.c-nav__sub > ul`; `build_preview.py --menu` prints it) and style those classes; the header JS marks the active page. Platform rules (`references/fields-and-markers.md`): no `id` on the root and never select on an id in CSS/JS (use `[data-sm-comp]` and classes; anchors = `data-sm-anchor`); repeaters only in block elements, text fields on a `div` with a class rather than a `p`; skip link `data-sm-skip-link`; the hero root `data-sm-hero`; links to pages are link fields (`page:<slug>` in the values); optional `label`/`help`/`row_label`/`block_labels` for the CMS form. A logo elsewhere (footer) is an image field (`<img data-sm-field="logo" …>`) with its own media item, unless it shows exactly the site logo.
+
+**Forms** (spec change 43): `<form data-sm-form="contact">` anywhere in a block, never in a repeater or an inline element; one `<input>`/`<select>`/`<textarea>` (or radio/checkbox group) per field with a `<label for>`, in the markup of the platform templates (`div.s-field__wrapper` with `style="--width: 50%"`, `input.s-input` before `label.s-label`), exactly one `type="email"`, a submit `button.c-btn[type=submit]`; the recipient (the client's address, always), subject and messages as `data-sm-recipient`, `data-sm-subject`, `data-sm-success`, `data-sm-error` (optional `data-sm-redirect`, `data-sm-copy-to-visitor`) on the `<form>`. The import replaces the field markup with the platform form: style it only through the form classes and an own class on the `<form>`; no `action`, no submit JavaScript, no markers inside the `<form>`, no own field names starting with `form_`. Details: `references/fields-and-markers.md#forms`.
+
+Widgets (reservations, booking, maps) are never coded into a component: they become an empty `embed` field `<div data-sm-field="…" data-sm-integration="<name>"></div>` with the original code in `sm-package.json → integrations[].code`.
 
 ### 3. `media.json` and albums
 
@@ -104,7 +110,7 @@ The scripts live in this skill's `scripts/` folder (Python 3 + `beautifulsoup4`;
 
 ```bash
 S=<skill>/scripts; P=<package folder>
-python3 $S/extract_fields.py $P      # fields from the HTML → component.json + placements (re-run after every HTML change)
+python3 $S/extract_fields.py $P      # fields (and forms) from the HTML → component.json + placements (re-run after every HTML change)
 python3 $S/build_preview.py $P       # preview/index.html from the package only (add a page slug for other built pages)
 python3 $S/check_package.py $P       # spec check: must end with RESULT: OK
 python3 $S/check_migration.py $P/preview/index.html --md   # 18 rules: 0 FAIL
@@ -121,7 +127,7 @@ Then open the preview over http(s) (not `file://` when fonts or external images 
 ### 8. `design-log.md`, `report.md`, delivery
 
 - `design-log.md` (client's language): the decisions that shaped the package (structure, components, level, image choices, integrations), so a later revision stays consistent.
-- `report.md` (client's language) with these sections: what changes, open questions for the client (unknown facts, better photos, generated images to approve), integrations and how they come back, redirects, things the spec cannot carry yet (e.g. forms, a second old URL for one page: describe them), and **Controle/Checks** with the output of `check_package.py`, the `check_migration.py --md` table and the browser check.
+- `report.md` (client's language) with these sections: what changes, open questions for the client (unknown facts, better photos, generated images to approve), integrations and how they come back, redirects, forms (what is sent where; the recipient to confirm with the client), things the spec cannot carry yet (e.g. a second old URL for one page, a form action other than Mail: describe them), and **Controle/Checks** with the output of `check_package.py`, the `check_migration.py --md` table and the browser check.
 - Deliver: the package folder, the zip, the test plan, and a short summary (pages built/placeholder, components, media, integrations, warnings, open questions).
 
 ## Revisions
@@ -136,6 +142,7 @@ When a package needs a change, edit the package files (not the preview), then re
 
 - Content components without `ai_instructions` (Maya cannot use them until Cody writes them, with AI), or instructions that name the client, describe the current texts, or mention classes: they must be generic and English.
 - Header or footer placed on a page (or a `sitewide` key): they are layout components and belong only in `sm-package.json → layout`.
+- A form as a note in `report.md`, an own submit script, an `action`, a `mailto:` form or an iframe of a form service: since spec change 43 a form is `<form data-sm-form>` and the platform sends it. Also: a form without `data-sm-recipient` (the mail goes to the brand information or the importer), a second e-mail field, a link inside a checkbox option (the platform shows options as plain text: put the privacy link in a text next to the form), or fields marked inside the `<form>` (lost in the import).
 - Rich text in a `<p>`/`<h*>`/`<span>`: rich text fields are only allowed on a `<div>` with blocks inside.
 - A field on the component root, or a child of the root without `data-sm-block`.
 - An image whose `src` is not in `media.json` (`extract_fields.py` reports it): add the media item, use the exact same URL.

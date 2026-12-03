@@ -31,3 +31,18 @@
 .c-btn[data-icon-position="leading"] .c-btn__icon{order:-1}
 .c-btn[data-button-type="text"]{background:none;color:inherit;padding:0;text-decoration:underline}
 .c-btn[data-button-type="text"]:hover{text-decoration:none}
+
+/* forms (spec change 43): approximation of the form classes; the platform builds the form from its own templates
+   (div.s-field__wrapper with --width, input.s-input before label.s-label), so only the look is approximated here */
+.s-form__fields{display:flex;flex-wrap:wrap;gap:1rem}
+.s-field__wrapper{display:flex;flex-direction:column-reverse;gap:.35rem;flex:1 1 calc(var(--width,100%) - 1rem);min-width:0;border:0;margin:0;padding:0}
+.s-field__wrapper[style*="--width: 100%"],.s-field__wrapper:not([style]){flex-basis:100%}
+.s-field__submit{flex-direction:row}
+.s-label{font-weight:600;font-size:.9em}
+.s-input,.s-select,.s-textarea{width:100%;font:inherit;padding:.7em .85em;border:1px solid currentColor;border-color:color-mix(in srgb,currentColor 30%,transparent);border-radius:var(--radius-size--sm,6px);background:transparent;color:inherit}
+.s-textarea{min-height:9em;resize:vertical}
+.s-input:focus-visible,.s-select:focus-visible,.s-textarea:focus-visible{outline:2px solid currentColor;outline-offset:2px}
+.s-radio__opts,.s-checkbox__opts{display:flex;flex-direction:column;gap:.4rem}
+.s-radio__opts.s-flexdir--row,.s-checkbox__opts.s-flexdir--row{flex-direction:row;flex-wrap:wrap;gap:1rem}
+.s-form__msg:empty{display:none}
+@media (max-width:767px){.s-field__wrapper{flex-basis:100%}}

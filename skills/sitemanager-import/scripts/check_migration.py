@@ -112,7 +112,7 @@ def main(path, md=False):
         r(13, "OK" if (not btns) or (hov and foc) else "FAIL", f"{len(btns)} buttons (a.button / button), variants: {', '.join(variants) or 'base only'}; :hover {'yes' if hov else 'no'}, :focus-visible {'yes' if foc else 'no'}")
     # 14 forms
     forms = s.find_all("form"); p14 = []
-    ifr = [i.get("src", "") for i in s.find_all("iframe") if re.search(r"form|typeform|jotform|hubspot|mailchimp", i.get("src", ""), re.I)]
+    ifr = [i.get("src", "") for i in s.find_all("iframe") if re.search(r"forms?\b|typeform|jotform|hubspot|mailchimp|tally\.so", i.get("src", ""), re.I)]
     for f in forms:
         ctrls = [c for c in f.find_all(["input", "select", "textarea"]) if c.get("type") not in ("hidden", "submit", "button", "reset")]
         for c in ctrls:
@@ -121,8 +121,11 @@ def main(path, md=False):
             if c.name == "input" and c.get("type", "text") not in ("text", "email", "tel", "number", "date", "url", "checkbox", "radio"): p14.append(f"input type {c.get('type')}")
         subs = f.select('button[type=submit], input[type=submit], button:not([type])')
         if len(subs) != 1: p14.append(f"{len(subs)} submit buttons")
+        if not f.has_attr("data-sm-form"): p14.append("<form> without data-sm-form")
+        if f.has_attr("action"): p14.append("action attribute (the platform form sends itself)")
+        if len([c for c in ctrls if c.get("type") == "email"]) != 1: p14.append("not exactly one e-mail field")
     if ifr: p14.append(f"form of an external service in an iframe: {ifr}")
-    r(14, "N/A" if not forms and not ifr else ("OK" if not p14 else "FAIL"), "no form on this page" if not forms and not ifr else f"{len(forms)} form(s)" + (f"; {p14}" if p14 else ": labels, field types and one submit button OK") + " (forms are not in spec v2 yet: describe them in report.md)")
+    r(14, "N/A" if not forms and not ifr else ("OK" if not p14 else "FAIL"), "no form on this page" if not forms and not ifr else f"{len(forms)} form(s)" + (f"; {p14}" if p14 else ": data-sm-form, labels, field types, one e-mail field and one submit button OK") + " (the import replaces the field markup with the platform form, spec change 43)")
     # 15 animations
     io = len(re.findall(r"new IntersectionObserver", js)); rm = "prefers-reduced-motion" in css or "prefers-reduced-motion" in js
     reveal = re.search(r"querySelectorAll\(\s*['\"][^'\"]*\.reveal", js) is not None or ".reveal" not in css

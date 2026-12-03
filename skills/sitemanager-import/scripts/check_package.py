@@ -12,7 +12,9 @@ repeater items with the markup of the first item, heading colours in a coloured 
 header/footer only as layout components in sm-package.json → layout, colour scales (palette roles) and swatches (every other
 #RRGGBB colour, max 20; swatch names), colour fields with a token of colors[],
 platform classes (spec change 39; contract of sm-package.json → platform_classes in references/platform-classes/): platform containers,
-buttons .c-btn with data-button-type, no own container or button class, stylesheet.json buttons[] with type/dark.
+buttons .c-btn with data-button-type, no own container or button class, stylesheet.json buttons[] with type/dark,
+forms (spec change 43/44): <form data-sm-form> once per component, in a block, the field of type form (types, labels, options,
+exactly one email, recipient, texts per language, redirect), no action, no own submit JS, no external form in an iframe.
 Output: ✓ passed checks, ⚠ warnings, ✗ errors. Exit code 1 if there are errors."""
 import json, os, sys, re, subprocess, glob, shutil
 from bs4 import BeautifulSoup
@@ -28,7 +30,7 @@ try:
     from PIL import Image
     Image.MAX_IMAGE_PIXELS = None
 except ImportError: Image = None
-FIELD_TYPES = {"text", "richtext", "embed", "image", "link", "option", "color", "video", "audio", "icon", "album", "repeater"}
+FIELD_TYPES = {"text", "richtext", "embed", "image", "link", "option", "color", "video", "audio", "icon", "album", "repeater", "form"}
 LEGACY = ("data-sm-veld", "data-sm-blok", "data-sm-integratie", "data-sm-keuze", "data-sm-kleur", "data-bron")
 MAX_BYTES = 60000
 INLINE = {"p", "h1", "h2", "h3", "h4", "h5", "h6", "span", "a", "em", "strong", "small", "b", "i", "label", "button", "q", "cite", "time", "abbr", "sup", "sub"}
@@ -95,7 +97,7 @@ def html_rules(c, h, W_):
     if a and not a.has_attr("data-sm-skip-link"): W_.append(f"component {cid}: skip link without data-sm-skip-link (the header JS moves the focus to the first component after the header)")
     for a in r.find_all("a", href=True):
         hr = a["href"]
-        if hr.startswith("/") and not hr.startswith("//") and not a.has_attr("data-sm-field") and not a.find_parent(attrs={"data-sm-field": True}) and not a.find_parent(attrs={"data-sm-logo": True}) and not a.find_parent(attrs={"data-sm-menu": True}):
+        if hr.startswith("/") and not hr.startswith("//") and not a.has_attr("data-sm-field") and not a.find_parent(attrs={"data-sm-field": True}) and not a.find_parent(attrs={"data-sm-logo": True}) and not a.find_parent(attrs={"data-sm-menu": True}) and not a.find_parent(attrs={"data-sm-form": True}):
             W_.append(f"component {cid}: link {hr} is fixed HTML – the import does not rewrite it; a link to a page belongs in a link field")
     for m in r.find_all(attrs={"data-sm-menu": True}):
         if m.name != "ul": F.append(f"component {cid}: data-sm-menu belongs on a <ul>")
@@ -717,6 +719,104 @@ def ai_instructions_check(c, sm, F, W):
     if toks and ne >= 5 and ne / len(toks) > 0.04: W.append(f"{w}: does not look English ({ne} non-English function words) – AI instructions are always English")
     return "ready" if len(F) == n_err else None
 
+# ---------- forms (spec change 43/44) ----------
+FORM_FIELD_TYPES = ("text", "email", "tel", "number", "date", "url", "textarea", "select", "radio", "checkbox")
+FORM_OPTION_TYPES = ("select", "radio", "checkbox")
+FORM_WIDTHS = (100, 75, 66, 66.66, 50, 33, 33.33, 25)
+FORM_AUTOCOMPLETE = ("on", "off", "name", "given-name", "family-name", "organization", "tel", "street-address", "postal-code", "address-level2", "country-name")
+FORM_KEYS = {"name", "type", "label", "help", "fields", "recipient", "subject", "submit", "success", "error", "redirect", "copy_to_visitor"}
+FORM_OVERRIDE = {"recipient", "subject", "submit", "success", "error", "redirect", "copy_to_visitor", "fields"}
+FORM_FIELD_KEYS = {"type", "label", "required", "width", "placeholder", "autocomplete", "options", "layout"}
+FORM_RESERVED = ("form_fields", "form_actions", "form_submit", "form_success", "form_error", "form_redirect", "form_hcaptcha_sitekey", "form_captcha_error")
+FORM_SUBMIT_JS = re.compile(r"addEventListener\(\s*['\"]submit['\"]|\.submit\(|onsubmit", re.I)       # same as the import (cms_folder_import_form_finalize)
+FORM_SERVICES = re.compile(r"docs\.google\.com/forms|forms\.gle|typeform\.com|jotform|tally\.so|hsforms|hubspot\.com/.*form|forms\.office\.com|"
+                           r"forms\.microsoft\.com|cognitoforms|wufoo|formstack|paperform|123formbuilder|formsite|zohopublic\.\w+/.*form|forms\.zoho|"
+                           r"surveymonkey|formspree|getform\.io|form\.jotform", re.I)
+EMAIL_RE = re.compile(r"[^@\s;,<>\"']+@[^@\s;,<>\"']+\.[a-z]{2,}", re.I)
+MAX_OWN_FIELDS_WITH_FORM = 20
+
+def form_value_checks(where, f, codes, F, W, override=False):
+    """The keys of a field of type form (component.json) or of a page override (pages/<slug>.json)."""
+    def text_ok(v):
+        return (isinstance(v, str) and v.strip()) or (isinstance(v, dict) and v and set(v) <= codes and all(isinstance(x, str) and x.strip() for x in v.values()))
+    for k in sorted(set(f) - (FORM_OVERRIDE if override else FORM_KEYS)):
+        (F if override else W).append(f"{where}: unknown key '{k}'" + (f" (a page may override {', '.join(sorted(FORM_OVERRIDE))})" if override else ""))
+    r = f.get("recipient")
+    if r is not None:
+        if not (isinstance(r, str) and EMAIL_RE.fullmatch(r.strip())): F.append(f"{where}: recipient '{r}' is not one e-mail address")
+    elif not override: W.append(f"{where}: no recipient – the import sends the form to the address of the brand information, otherwise to the user who imports (and reports it in Checks and report); fill in the client's address")
+    for k in ("subject", "submit", "success", "error"):
+        if k in f and not text_ok(f[k]): F.append(f"{where}: {k} must be a text or an object per language code ({', '.join(sorted(codes))})")
+    if "redirect" in f:
+        v = f["redirect"]
+        if not (isinstance(v, str) and (re.fullmatch(r"page:[a-z0-9-]+(#[\w-]+)?", v) or re.match(r"https?://", v))): F.append(f"{where}: redirect '{v}' must be page:<slug> or an https URL")
+    if "copy_to_visitor" in f and not isinstance(f["copy_to_visitor"], bool): F.append(f"{where}: copy_to_visitor must be true or false")
+    if "fields" not in f:
+        if not override: F.append(f"{where}: fields is missing (run extract_fields.py)")
+        return 0
+    fl = f["fields"]
+    if not isinstance(fl, list) or not fl: F.append(f"{where}: fields must be a non-empty list"); return 0
+    emails = 0
+    for i, x in enumerate(fl):
+        w = f"{where}.fields[{i + 1}]"
+        if not isinstance(x, dict): F.append(f"{w}: must be an object"); continue
+        t = x.get("type")
+        if t not in FORM_FIELD_TYPES: F.append(f"{w}: type '{t}' is not supported in a form of the platform ({', '.join(FORM_FIELD_TYPES)}); file, password, time and hidden fields are skipped by the import"); continue
+        if t == "email": emails += 1
+        lab = x.get("label")
+        if not text_ok(lab): F.append(f"{w} ({t}): label is required (a text or an object per language code)")
+        for k in sorted(set(x) - FORM_FIELD_KEYS): W.append(f"{w}: unknown key '{k}' (the import ignores it)")
+        if "required" in x and not isinstance(x["required"], bool): F.append(f"{w}: required must be true or false")
+        if "width" in x and x["width"] not in FORM_WIDTHS: W.append(f"{w}: width {x['width']} – the platform has 100, 75, 66, 50, 33 and 25 (the import takes the nearest)")
+        if "placeholder" in x and not text_ok(x["placeholder"]): F.append(f"{w}: placeholder must be a text or an object per language code")
+        if "autocomplete" in x and t != "email" and x["autocomplete"] not in FORM_AUTOCOMPLETE: W.append(f"{w}: autocomplete '{x['autocomplete']}' is not an option of the platform ({', '.join(FORM_AUTOCOMPLETE)}): the import leaves it out")
+        if "layout" in x and (t not in ("radio", "checkbox") or x["layout"] not in ("row", "column")): W.append(f"{w}: layout is 'row' or 'column', only for radio and checkbox")
+        if t in FORM_OPTION_TYPES:
+            o = x.get("options")
+            if not isinstance(o, list) or not o or not all(text_ok(y) for y in o): F.append(f"{w} ({t}): options is required – a list of texts (each a string or an object per language code)")
+            elif re.search(r"<a\b", json.dumps(o)): W.append(f"{w}: an option contains a link – options are plain text in the platform (the link is left out); put the link in a text next to the form")
+        elif "options" in x: W.append(f"{w}: options only for select, radio and checkbox")
+    if emails != 1: F.append(f"{where}: exactly one field of type email is needed (the reply-to address of the mail), found {emails}")
+    return len(fl)
+
+def form_checks(c, h, js, codes, F, W):
+    """<form data-sm-form> in component.html + the field of type form in component.json. Returns the number of forms."""
+    cid = c["id"]; soup = BeautifulSoup(h, "html.parser"); root = soup.find(True)
+    if root is None: return 0
+    marks = root.find_all(attrs={"data-sm-form": True}) + ([root] if root.has_attr("data-sm-form") else [])
+    defs = {d.get("name"): d for d in c.get("fields", [])}
+    for el in root.find_all("form"):
+        if not el.has_attr("data-sm-form"): F.append(f"component {cid}: <form> without data-sm-form=\"<name>\" – mark it, the import builds the form of the platform from it (otherwise it stays dead HTML)")
+    if len(marks) > 1: F.append(f"component {cid}: {len(marks)} forms (data-sm-form) – one form per component")
+    for el in marks:
+        n = el.get("data-sm-form", ""); w = f"component {cid}: form '{n}'"
+        if not re.fullmatch(r"[a-z0-9_]+", n): F.append(f"{w}: name (a-z0-9_)")
+        if el is root: F.append(f"{w}: data-sm-form on the root – put the <form> in a block")
+        if el.name != "form": F.append(f"{w}: data-sm-form is on a <{el.name}> – put it on the <form>")
+        if el.find_parent(attrs={"data-sm-repeater": True}) or el.find_parent(attrs={"data-sm-item": True}): F.append(f"{w}: in a repeater – a form is only possible in a block of the component")
+        inl = next((p.name for p in el.parents if p is not None and p is not root and p.name in INLINE | {"form"}), None)
+        if inl: F.append(f"{w}: inside a <{inl}> – put it in a block element (div, section …)")
+        if el.has_attr("action"): F.append(f"{w}: action=\"{el['action']}\" – the form of the platform sends itself (SM_Form); remove the action")
+        for x in el.find_all(attrs={"data-sm-field": True}) + el.find_all(attrs={"data-sm-repeater": True}) + el.find_all(attrs={"data-sm-block": True}) + el.find_all(attrs={"data-sm-form": True}):
+            mk = next(a for a in ("data-sm-field", "data-sm-repeater", "data-sm-block", "data-sm-form") if x.has_attr(a))
+            F.append(f"{w}: {mk}=\"{x[mk]}\" inside the form – the import replaces the whole <form> (field markup from the platform templates), so it is lost")
+        if n in defs and defs[n].get("type") != "form": F.append(f"{w}: the field '{n}' in component.json has type {defs[n].get('type')} (run extract_fields.py)")
+    for fr in root.find_all("iframe"):
+        if FORM_SERVICES.search(fr.get("src", "") + " " + fr.get("data-src", "")): F.append(f"component {cid}: external form in an iframe ({fr.get('src') or fr.get('data-src')}) – rebuild it as <form data-sm-form>")
+    if js and FORM_SUBMIT_JS.search(js): F.append(f"component {cid}: component.js handles a form submit itself – the form of the platform sends with SM_Form; remove that code")
+    forms = [d for d in c.get("fields", []) if d.get("type") == "form"]
+    if len(forms) > 1: F.append(f"component {cid}: {len(forms)} fields of type form – one form per component")
+    for d in forms:
+        w = f"component {cid}: form '{d.get('name')}'"
+        if f'data-sm-form="{d.get("name")}"' not in h: F.append(f"{w} is not in the HTML (<form data-sm-form=\"{d.get('name')}\">; run extract_fields.py)")
+        form_value_checks(w, d, codes, F, W)
+    if forms or marks:
+        for d in c.get("fields", []):
+            if d.get("name", "").startswith("form_"): F.append(f"component {cid}: field '{d['name']}' – names starting with form_ are used by the form of the platform ({', '.join(FORM_RESERVED[:6])} …)")
+        own = sum(1 + (len(d.get("fields") or []) if d.get("type") == "repeater" else 0) for d in c.get("fields", []) if d.get("type") != "form")
+        if own > MAX_OWN_FIELDS_WITH_FORM: W.append(f"component {cid}: {own} own fields next to the form – the import saves a component with its form in one go (max. 40 field actions, the form takes ±20) and stops with an error above that: put the form in a component of its own")
+    return len(marks)
+
 def main(pkg):
     F, W, ok = [], [], []
     def J(rel):
@@ -898,7 +998,7 @@ def main(pkg):
                 if level >= 1: F.append(f"menu '{name}': submenus only one level deep")
                 menu_items(m["children"], level + 1)
     menu_items(sm["menu"])
-    comps = {}; all_html = ""; ai_status = {}
+    comps = {}; all_html = ""; ai_status = {}; n_forms = 0
     for cj in glob.glob(os.path.join(pkg, "components", "*", "component.json")):
         c = json.load(open(cj, encoding="utf-8")); cdir = os.path.dirname(cj); comps[c["id"]] = c
         if os.path.basename(cdir) != c["id"]: F.append(f"component {c['id']}: folder has a different name")
@@ -919,6 +1019,8 @@ def main(pkg):
         cpp = os.path.join(cdir, c.get("files", {}).get("css", "component.css"))
         if os.path.exists(cpp): heading_colour(c["id"], h, open(cpp, encoding="utf-8").read(), W)
         ai_status[c["id"]] = ai_instructions_check(c, sm, F, W)
+        jsp = os.path.join(cdir, c.get("files", {}).get("js", "component.js"))
+        n_forms += form_checks(c, h, open(jsp, encoding="utf-8").read() if c.get("files", {}).get("js") and os.path.exists(jsp) else "", codes, F, W)
         if len(c.get("name", "")) > 30: W.append(f"component {c['id']}: name '{c['name']}' is {len(c['name'])} characters – the name in the CMS component list is short (≤ ±30, e.g. \"Header\", \"Diensten\"); the explanation goes in description")
         bs = bootstrap_classes(h)
         if bs: F.append(f"component {c['id']}: class(es) {', '.join(bs)} also exist in Bootstrap 4 (loaded in the CMS view) – use own names, e.g. .button, .service-card, .intro")
@@ -938,6 +1040,7 @@ def main(pkg):
             if d["type"] not in FIELD_TYPES: F.append(f"component {c['id']}: field type {d['type']}")
             if d["type"] == "repeater":
                 if f'data-sm-repeater="{d["name"]}"' not in h: F.append(f"component {c['id']}: repeater {d['name']} is not in the HTML")
+            elif d["type"] == "form": pass   # form_checks
             elif f'data-sm-field="{d["name"]}"' not in h: F.append(f"component {c['id']}: field {d['name']} is not in the HTML (run extract_fields.py)")
             if d.get("album") and d["album"] not in albums: F.append(f"component {c['id']}: unknown album {d['album']}")
             for fd, nm in ([(d, d["name"])] if d["type"] == "color" else []) + [(x, f"{d['name']}.{x.get('name')}") for x in (d.get("fields") or []) if d["type"] == "repeater" and x.get("type") == "color"]:
@@ -1000,6 +1103,12 @@ def main(pkg):
         if t not in tokens: F.append(f"data-sm-text-color=\"{t}\": not a token in stylesheet.json → colors[]")
         elif not tokens[t].get("editor"): F.append(f"data-sm-text-color=\"{t}\": the colour has no 'editor' role (the client cannot pick it in the text editor)")
     ok.append(f"{len(comps)} components")
+    for i in sm.get("integrations", []):
+        if isinstance(i, dict) and isinstance(i.get("code"), str) and re.search(r"<iframe\b", i["code"], re.I) and FORM_SERVICES.search(i["code"]):
+            F.append(f"integration {i.get('name')}: external form in an iframe – rebuild it as <form data-sm-form> in a component (spec change 43)")
+    bjs = os.path.join(pkg, st.get("base_js") or "base.js")
+    if n_forms and os.path.exists(bjs) and FORM_SUBMIT_JS.search(open(bjs, encoding="utf-8").read()): F.append("base.js handles a form submit itself – the form of the platform sends with SM_Form; remove that code")
+    if n_forms: ok.append(f"{n_forms} form(s) (data-sm-form) checked")
     lay = sm.get("layout") if isinstance(sm.get("layout"), dict) else {}
     if "layout" in sm and not isinstance(sm.get("layout"), dict): F.append("sm-package.json → layout must be an object {\"header\": [ids], \"footer\": [ids]}")
     seen_l = {}
@@ -1039,6 +1148,9 @@ def main(pkg):
                             if kk not in sub: F.append(f"{n}: {cid}.{k}[{i}].{kk} does not exist")
                             elif next(s_ for s_ in d["fields"] if s_["name"] == kk).get("type") == "color": color_field_value(f"{n}: {cid}.{k}[{i}].{kk}", row[kk], tokens, F, W)
                 elif d["type"] == "color": color_field_value(f"{n}: {cid}.{k}", v, tokens, F, W)
+                elif d["type"] == "form":
+                    if not isinstance(v, dict): F.append(f"{n}: {cid}.{k} (form) must be an object that overrides {', '.join(sorted(FORM_OVERRIDE))}")
+                    else: form_value_checks(f"{n}: {cid}.{k}", v, codes, F, W, override=True)
                 elif d["type"] == "image" and not str(v).startswith("media:"): F.append(f"{n}: {cid}.{k} must be a media: reference")
     ok.append(f"{nv} field values in placements checked")
     pref = set()

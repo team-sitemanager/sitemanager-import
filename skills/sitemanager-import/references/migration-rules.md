@@ -26,7 +26,7 @@ A page that follows these rules can be taken over by the platform one to one. Th
 
 ## Form
 
-14. **A real `<form>`** with a `<label for>` per field and an `<input>` of type text, email, tel, number, date or url, a `<select>` or a `<textarea>`; one submit button. No form of an external service in an iframe. (Forms are not in spec v2 yet: build the HTML correctly and describe the form in `report.md`.)
+14. **A real `<form data-sm-form="<name>">`** in a block (not in a repeater or an inline element, one per component) with a `<label for>` per field (a `<legend>` for a radio/checkbox group) and an `<input>` of type text, email, tel, number, date or url, a `<select>`, a `<textarea>`, radio buttons or checkboxes; **exactly one e-mail field**; one submit button (`button.c-btn[type=submit]`). The import replaces the field markup with the platform form, so the form is styled only through the platform's form classes (`.s-form`, `.s-field__wrapper`, `.s-input`, `.s-label` …; `references/platform-classes/`) and an own class on the `<form>`. No `action`, no own submit JavaScript (the platform form sends itself), no form of an external service in an iframe. The recipient, subject and messages are attributes on the `<form>` (`data-sm-recipient` …, `fields-and-markers.md#forms`).
 
 ## Animation
 

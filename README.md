@@ -1,6 +1,6 @@
 # SiteManager import skill
 
-A skill for Claude that turns a finished website design or an existing site into a **SiteManager import package** (spec `sm-package/2`): one zip that the SiteManager import turns into a working project – languages, pages and menu, SEO per page, stylesheet, media albums, code components with editable fields, integrations and optional effects.
+A skill for Claude that turns a finished website design or an existing site into a **SiteManager import package** (spec `sm-package/2`): one zip that the SiteManager import turns into a working project – languages, pages and menu, SEO per page, stylesheet, media albums, code components with editable fields, contact forms, integrations and optional effects.
 
 The skill does not design the website. It takes a finished design (HTML/CSS/JS or an existing site) plus the facts about the client, and delivers a valid package, a preview built from the package, the checks, a zip and a test plan.
 

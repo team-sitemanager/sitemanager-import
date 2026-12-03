@@ -41,6 +41,7 @@ The import turns `component.html` into a SiteManager code component: the **root*
 | `album` | `data-sm-field` + `data-sm-album="<album-slug>"` on the container of a gallery/slider the client fills | the first child is the item template |
 | `embed` | `<div data-sm-field="<name>" data-sm-integration="<integration name>"></div>` (empty) | the code comes from `integrations[].code`; never style the widget |
 | `repeater` | `data-sm-repeater="<name>"` on the container, `data-sm-item` on each item | sub-fields per item; optional `data-sm-max="n"`. **Every row gets the markup of the FIRST item**: all items have the same markup (only field values differ), the first item contains every field (an optional field = empty element, hidden with `:empty`), no inline `style` per item (an index via `:nth-child()` in CSS or JS). **The container is a block element** (`div`, `ul`, `ol`, `tbody`, `section`), never inside `p`, `h1–h6`, `span`, `a` … (a repeater gives blocks). A title over several lines = one `text` field with `<br>` |
+| `form` | `<form data-sm-form="<name>">` in a block (see [Forms](#forms)) | one per component, never on the root, in a repeater or in an inline element; written as one field with the fields of the form and its settings; the import replaces the field markup with the platform form |
 
 Field names: `a-z0-9_`, unique per component, English (`title`, `intro`, `image`, `button1_link`, `button1_text`, `hours`, `day`, `time`). The **same field may appear more than once** with the same value (e.g. `cta_link` in the nav and in a sticky bar): it is one field.
 
@@ -58,8 +59,6 @@ Field names: `a-z0-9_`, unique per component, English (`title`, `intro`, `image`
 
 The platform button `.c-btn` (`data-button-type` primary/secondary/text, optional `data-icon-position` leading/trailing with `div.c-btn__icon`); name the fields `<name>_link` + `<name>_text` and put `_text` on the `span.c-btn__label` (`extract_fields.py` warns otherwise). Never an own button class, never styling on `.c-btn` in a component: the look is `stylesheet.json → buttons[]` (`references/platform-classes/`).
 
-```html
-```
 
 **Opening hours** as a repeater in a table:
 
@@ -70,6 +69,60 @@ The platform button `.c-btn` (`data-button-type` primary/secondary/text, optiona
 ```
 
 A field inside a repeater item belongs to the item (`hours.day`), not to the component.
+
+## Forms
+
+A contact or request form is a real `<form data-sm-form="<name>">` in a block of a component. The import turns it into the form of the platform (the same structure as the forms Cody builds: hidden token fields, the containers **Form fields** with one row per field and **Form actions** with the Mail action, SM_Form, the captcha of the project), without AI. It **replaces the field markup** of the package with the platform templates and keeps only the classes of the `<form>` element.
+
+```html
+<section data-sm-comp="contact-form">
+  <div class="l-container" data-sm-block="content">
+    <div class="l-content-container">
+      <div class="l-content-item"><h2 data-sm-field="heading">Stel uw vraag</h2></div>
+      <div class="l-content-item">
+        <form class="s-form contact-form__form" data-sm-form="contact" method="post"
+              data-sm-recipient="info@garagevoorbeeld.be" data-sm-subject="Vraag via de website"
+              data-sm-success="Bedankt voor uw bericht. We antwoorden zo snel mogelijk."
+              data-sm-error="Uw bericht kon niet verstuurd worden. Probeer het opnieuw.">
+          <div class="s-form__fields">
+            <div class="s-field__wrapper s-field__input" style="--width: 50%;"><input class="s-input" id="cf-first" type="text" autocomplete="given-name" required><label class="s-label" for="cf-first">Voornaam</label></div>
+            <div class="s-field__wrapper s-field__input" style="--width: 50%;"><input class="s-input" id="cf-mail" type="email" autocomplete="email" required><label class="s-label" for="cf-mail">E-mail</label></div>
+            <div class="s-field__wrapper s-field__select" style="--width: 50%;"><select class="s-select" id="cf-topic"><option value="" disabled selected hidden>Maak een keuze</option><option>Onderhoud</option><option>Banden</option></select><label class="s-label" for="cf-topic">Onderwerp</label></div>
+            <fieldset class="s-field__wrapper s-group__radio" style="--width: 50%;"><legend class="s-label">Voorkeur</legend><div class="s-radio__opts s-flexdir--row"><label><input type="radio" name="cf-when" value="vm"> Voormiddag</label><label><input type="radio" name="cf-when" value="nm"> Namiddag</label></div></fieldset>
+            <div class="s-field__wrapper s-field__textarea"><textarea class="s-textarea" id="cf-msg" required></textarea><label class="s-label" for="cf-msg">Uw vraag</label></div>
+            <div class="s-field__wrapper s-field__submit"><button class="c-btn" type="submit" data-button-type="primary"><span class="c-btn__label">Verstuur</span></button></div>
+          </div>
+          <div class="s-form__msg" aria-live="polite"></div>
+        </form>
+      </div>
+    </div>
+  </div>
+</section>
+```
+
+- **Where**: anywhere inside a block (not on the root, not in a repeater, not inside an inline element such as `p`, `span`, `a`, `label`). **One form per component.** No `data-sm-field`, `data-sm-repeater` or `data-sm-block` inside the `<form>`: the import replaces it as a whole, so markers inside it are lost. Texts next to the form (heading, intro, a privacy note with a link) are ordinary fields outside the `<form>`.
+- **Field types**: `text`, `email`, `tel`, `number`, `date`, `url` (an `<input>`), `textarea`, `select`, `radio`, `checkbox` (a group of inputs; a single consent box is a checkbox with one option). **Exactly one `email`** (the reply-to of the mail). Not supported: `file`, `password`, `time`, hidden fields (check_package errors).
+- **Per field** (`extract_fields.py` reads it): `label` from `<label for>` (or `<legend>` / `.s-label` for a group), `required` from `required`, `width` from `style="--width: 50%"` on `.s-field__wrapper` (100, 75, 66, 50, 33 or 25), `placeholder`, `autocomplete` (`given-name`, `family-name`, `name`, `organization`, `tel`, `street-address`, `postal-code`, `address-level2`, `country-name`, `on`, `off`), `options` (the `<option>`s; a first empty `<option value="" disabled>` is the placeholder; radio/checkbox: the text of each `<label>`), `layout` `row` when the options have `s-flexdir--row`. Options are plain text: a link in an option is left out (warning) – put it in a text field next to the form.
+- **Settings** on the `<form>`: `data-sm-recipient` (the client's e-mail address; always fill it in – without it the import sends to the brand information or the user who imports and reports it), `data-sm-subject`, `data-sm-success`, `data-sm-error` (or `data-msg-success`/`data-msg-error` on `.s-form__msg`), `data-sm-redirect` (a thank-you page: a path such as `/bedankt` becomes `page:bedankt`, or an https URL), `data-sm-copy-to-visitor` (a copy to the visitor). The button label of the submit button becomes `submit`.
+- **Style** only through the form classes of the platform (`references/platform-classes/`, section 4 "Forms": `.s-form`, `.s-form__fields`, `.s-field__wrapper`, `.s-input`, `.s-select`, `.s-textarea`, `.s-label`, `.s-group__radio`, `.s-group__checkbox`, `.s-radio__opts`, `.s-checkbox__opts`, `.s-field__submit`, `.s-form__msg`) and an own class on the `<form>` (scoped from the root: `[data-sm-comp="contact-form"] .contact-form__form .s-input{…}`). Write the fields in the markup above (input before label, as the platform templates), so the preview looks like what the import builds. The submit button is the platform `.c-btn` (`type="submit"`); never restyle it.
+- **Never**: an `action`, own submit JavaScript (`addEventListener('submit'…)`, `.submit()`, `onsubmit`), an AJAX or `mailto:` form, or a form of an external service in an iframe (Google Forms, Typeform, Jotform, HubSpot …): the platform form sends itself.
+- **Size**: the import saves a component and its form in one go (max. 40 field actions; the form takes ±20). Keep the form in its own component with only a few other fields (heading, intro, a note); more than ±20 own fields next to a form is a warning.
+
+`component.json` (written by `extract_fields.py`; no `default` on a form):
+
+```json
+{ "name": "contact", "type": "form", "recipient": "info@garagevoorbeeld.be", "subject": "Vraag via de website", "submit": "Verstuur",
+  "success": "Bedankt voor uw bericht. We antwoorden zo snel mogelijk.", "error": "Uw bericht kon niet verstuurd worden. Probeer het opnieuw.",
+  "fields": [
+    { "type": "text", "label": "Voornaam", "required": true, "width": 50, "autocomplete": "given-name" },
+    { "type": "email", "label": "E-mail", "required": true, "width": 50 },
+    { "type": "select", "label": "Onderwerp", "width": 50, "placeholder": "Maak een keuze", "options": ["Onderhoud", "Banden"] },
+    { "type": "radio", "label": "Voorkeur", "width": 50, "layout": "row", "options": ["Voormiddag", "Namiddag"] },
+    { "type": "textarea", "label": "Uw vraag", "required": true }
+  ] }
+```
+
+Texts (`label`, `placeholder`, each option, `subject`, `submit`, `success`, `error`) may be an object per language code (`{"nl": "Voornaam", "fr": "Prénom"}`); `extract_fields.py` keeps such an object while the primary-language text in the HTML stays the same. A page may override the settings for its placement: `pages/<slug>.json → components[].fields.contact = {"recipient": "verkoop@…"}` (keys `recipient`, `subject`, `submit`, `success`, `error`, `redirect`, `copy_to_visitor`, `fields`); `extract_fields.py` keeps that object. A component with a form has no own fields whose name starts with `form_` (the platform uses `form_fields`, `form_actions`, `form_submit`, …).
 
 ## Logo, menu, language menu
 
@@ -159,7 +212,8 @@ Every selector starts from the root: `[data-sm-comp="services"] .card{…}` – 
 
 ## From existing HTML: how to decide
 
-- Text a client would change (headings, intros, prices, hours, addresses, button labels) → field. Fixed micro-copy that belongs to the design (an arrow "→", a decorative number) → no field.
+- Text a client would change (headings, intros, prices, hours, addresses, button labels) → field.
+- A contact, request or booking form of the site itself → `<form data-sm-form>` ([Forms](#forms)); a form of an external service (iframe or script) → rebuild it as a platform form, or keep it as an `embed` field only when it is a real booking/ordering tool, not a contact form. Fixed micro-copy that belongs to the design (an arrow "→", a decorative number) → no field.
 - A list whose length may change (services, reviews, team, hours) → repeater; a fixed pair of columns → static fields.
 - Background photos are `<img>` with `object-fit: cover` (migration rule 8), so they become image fields.
 - A third-party widget (`<script>` or `<iframe>` from a booking/ordering/map service) → `embed` field + `integrations[]`; a plain link to such a service → `link` field + an integration of type `link`.

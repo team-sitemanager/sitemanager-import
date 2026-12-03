@@ -7,6 +7,7 @@ Use this when Python/`node` are not available (e.g. Claude Design). It mirrors `
 For every component, write `fields` in `component.json` from the HTML:
 - one entry per `data-sm-field` outside repeaters: `{ "name", "type", "default" }` (types and how to recognise them: `fields-and-markers.md`); images get `"album"` from `albums` and `default` `"media:<id>"`;
 - one entry per `data-sm-repeater`: `{ "name", "type": "repeater", "fields": [ {name, type} … ], "default": [ {…}, … ] }` with one row per `data-sm-item`;
+- one entry per `data-sm-form`: `{ "name", "type": "form", "fields": [ {type, label, required, width, placeholder, autocomplete, options, layout} … ], "recipient", "subject", "submit", "success", "error" }` (no `default`; see `spec-summary.md#forms`);
 - a field that appears twice is listed once;
 - for every placement in `pages/*.json` (content components only), `fields` = the same values (`name → default`); header/footer layout components are not placed (their content is `default`).
 
@@ -66,6 +67,9 @@ Components
 - [ ] optional `label`/`help`/`row_label`/`block_labels` within their limits (label ≤ 100, help ≤ 300 not on a repeater, row_label only on a repeater with `{field}` of the item)
 - [ ] field names a-z0-9_; rich text only on a `div`; no fields inside `data-sm-logo`/`data-sm-menu`; `data-sm-menu` and `data-sm-languages` on a `<ul>`
 - [ ] every field in `component.json` is in the HTML; every image `src` is a media item; albums exist
+- [ ] forms: every `<form>` has `data-sm-form="<name>"` (a-z0-9_), sits in a block (not the root, not in a repeater, not in an inline element), at most one per component; no `data-sm-field`/`data-sm-repeater`/`data-sm-block` inside the `<form>`; no `action`, no submit JavaScript (`addEventListener('submit'`, `.submit(`, `onsubmit`) in component.js or base.js, no form of an external service in an iframe (component or `integrations[].code`)
+- [ ] the field of type `form` in `component.json`: `fields` in the order of the HTML, each with a supported `type` (text, email, tel, number, date, url, textarea, select, radio, checkbox) and a `label`; **exactly one `email`**; options for select/radio/checkbox (plain text, no links); `width` 100/75/66/50/33/25; `recipient` = the client's e-mail address (missing → the import uses the brand information or the importer: report it); texts a string or an object per language code; `redirect` `page:<slug>` or an https URL; `copy_to_visitor` true/false; a page override (`pages/<slug>.json → fields.<name>`) only with `recipient`, `subject`, `submit`, `success`, `error`, `redirect`, `copy_to_visitor`, `fields`
+- [ ] a component with a form has no own field named `form_…` and at most ±20 own fields next to the form; the form is styled only through the platform form classes and an own class on the `<form>`
 - [ ] effect: script exists, `data-sm-effect` in the HTML, listed in `effects`, poster or fallback, no premium effect in a standard package; no `data-sm-effect` without an effect
 - [ ] `libraries` are catalogue names, not URLs; each integration has its embed field
 
