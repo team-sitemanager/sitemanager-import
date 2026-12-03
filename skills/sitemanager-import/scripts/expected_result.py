@@ -93,6 +93,16 @@ def main(pkg):
             c = json.load(open(cj, encoding="utf-8")) if os.path.exists(cj) else {"name": cid, "fields": []}
             w(f"- [ ] {area} area: **{c.get('name')}** (`{cid}`) as a page component in the layout on every page (not a linked component on the pages), {len(c.get('fields', []))} fields with the defaults" + ("; lies over the hero (over_hero)" if c.get("over_hero") else "") + ("; embed: " + ", ".join(c["integrations"]) if c.get("integrations") else ""))
     w("- [ ] the layout keeps the template's own layout components that are not in the package (cookie banner, modals)")
+    w("\n### AI instructions (db_pagecomp.ai_descr, for Maya and the wireframe builder)")
+    for cj in sorted(__import__("glob").glob(os.path.join(pkg, "components", "*", "component.json"))):
+        c = json.load(open(cj, encoding="utf-8")); v = c.get("ai_instructions")
+        if c.get("type") in ("header", "footer"): st = "`do_not_use` (header/footer: always, set by the import)"
+        elif v == "do_not_use": st = "`do_not_use` (from the package: never placed by the AI)"
+        elif isinstance(v, str) and v.strip():
+            first = next((l.strip() for l in v.splitlines()[1:] if l.strip()), "") if v.lstrip().lower().startswith("purpose:") and not v.split("\n")[0].split(":", 1)[1].strip() else v.split("\n")[0].split(":", 1)[-1].strip()
+            st = f"from the package, without AI ({len(v.split())} words; Purpose: \"{first[:90]}{'…' if len(first) > 90 else ''}\")"
+        else: st = "missing in the package → Cody writes them (AI) in the step Checks and report"
+        w(f"- [ ] **{c.get('name')}** (`{c['id']}`): {st}")
     w("\n### Components per page")
     for p in sm["pages"]:
         if p["status"] != "built": continue

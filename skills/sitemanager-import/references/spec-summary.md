@@ -128,7 +128,7 @@ Required keys: `spec`, `platform_classes` (version of the platform classes contr
 {
   "id": "hero", "name": "Hero", "description": "Wie, waar, wat + foto van de werkplaats en de afspraakknop.", "kind": "code", "type": "content",
   "over_hero": false,
-  "description": "…",
+  "ai_instructions": "Purpose:\n…\n\nUsage Context:\n* Use when:\n  - …\n* Do not use when:\n  - …\n\nBuilding Instructions:\n  - …",
   "files": { "html": "component.html", "css": "component.css" },
   "albums": { "image": "home", "cards.image": "home-services" },
   "fields": [ { "name": "image", "type": "image", "album": "home", "default": "media:home/garage-gevel" } ],
@@ -137,6 +137,33 @@ Required keys: `spec`, `platform_classes` (version of the platform classes contr
   "integrations": []
 }
 ```
+
+### ai_instructions
+
+`component.json → ai_instructions` (optional, strongly recommended for every **content** component): the instructions Maya and the wireframe builder read to decide when the component goes on a page and how to fill it. The import writes them unchanged into the component (no AI); a component without them is unusable for the AI until Cody writes them in the step Checks and report. `description` stays the explanation for people, in the client's language.
+
+- **English, plain text (ASCII: straight quotes, hyphens; the import converts typographic characters to ASCII and removes emoji), at most 320 words**, in exactly this format:
+
+```text
+Purpose:
+<one or two sentences: what the component is and which job it does on a page>
+
+Usage Context:
+* Use when:
+  - <3 to 5 situations>
+* Do not use when:
+  - <2 to 4 situations>
+
+Building Instructions:
+  - <2 to 5 rules for filling it in so it looks right>
+```
+
+- **Generic**: the component will be reused with other content and in other projects. Never the client, a brand, the website, the migration or the current texts/images; no class names, ids, placeholders, CSS or JS; no other components by name.
+- **Building Instructions carry what only the designer knows**: a fixed number of repeater rows ("always exactly four rows", "2 or 4 so the grid stays even"), text lengths per field (in words), heading level (h1 only in a hero), the image ratio and kind (portrait 4:5, no text in the image), which fields belong together, when an optional field stays empty.
+- `"ai_instructions": "do_not_use"` (exactly that string; the import reads a variant such as "Do not use" as `do_not_use` with a message, but the check fails on it) = the AI never puts the component on another page. Use it for signature pieces whose content and visual belong together (a one-off artwork, a scroll transition without content, a partner showcase); the import still builds and places the component where the package puts it.
+- **Not on header/footer**: the import always sets `do_not_use` on layout components (a value there is ignored, check warns).
+- The import validates with the same rules as the errors of `check_package.py`: a valid text is written as is and never replaced; only a missing or invalid one is written by Cody (with the invalid text as notes). A component that is already built in the project keeps its instructions on a re-import.
+- `check_package.py`: warning when a content component has none; error for a wrong format (sections, order, lines outside bullets, markdown), more than 320 words, the client name/domain/slug, or implementation details; warning for a bullet count outside the ranges, a word from the client name, non-ASCII characters, text that does not look English, or a mention of the migration/current content.
 
 - `id` = folder name (a-z0-9-). `files` may only contain `html`, `css`, `js`; each file ≤ 60 000 bytes.
 - `fields` is written by `extract_fields.py` (one source of truth: the HTML). `albums` maps an image field (or `repeater.field`) to an album slug. Internal link values become `page:<slug>[#anchor]`.

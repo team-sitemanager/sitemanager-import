@@ -639,6 +639,84 @@ def stylesheet_roles(pkg, st, F, W, ok):
     ok.append(f"stylesheet: {len(tokens)} colours ({len(fam)} colour scales, {len(swatches)} swatches, {sum(1 for c in tokens.values() if c.get('editor'))} editor, {len(surf)} surface), {len(uses)} font roles")
     return tokens
 
+# --- AI instructions per component (spec change 41) -------------------------------------------
+# Same format as Cody (cms_component_ai_generate_instructions): read by Maya / the wireframe builder.
+AI_SECTIONS = [("purpose", r"purpose\s*:"), ("usage", r"usage context\s*:\s*$"), ("use", r"\*\s*use when\s*:\s*$"),
+               ("dont", r"\*\s*do not use when\s*:\s*$"), ("build", r"building instructions\s*:\s*$")]
+AI_LABELS = {"purpose": "Purpose:", "usage": "Usage Context:", "use": "* Use when:", "dont": "* Do not use when:", "build": "Building Instructions:"}
+AI_RANGES = {"use": (3, 5), "dont": (2, 4), "build": (2, 5)}
+AI_MAX_WORDS = 320
+AI_DO_NOT_USE = "do_not_use"
+AI_GENERIC_NAME_WORDS = {"autobedrijf", "garage", "restaurant", "brasserie", "bistro", "hotel", "cafe", "café", "shop", "store", "studio",
+                         "group", "groep", "bvba", "the", "and", "company", "services", "service", "kapsalon", "bakkerij", "praktijk"}
+AI_NON_EN = {"de", "het", "een", "en", "van", "voor", "niet", "met", "zijn", "wordt", "deze", "dat", "ook", "naar", "bij", "als", "wanneer",
+             "le", "la", "les", "des", "une", "est", "pour", "avec", "dans", "sur", "pas", "der", "das", "und", "ist", "nicht", "mit", "für", "ein", "eine"}
+
+def ai_instructions_check(c, sm, F, W):
+    """Returns 'ready' | 'do_not_use' | 'missing' | 'layout' | None (invalid)."""
+    cid = c.get("id", "?"); v = c.get("ai_instructions"); w = f"component {cid}: ai_instructions"
+    if c.get("type") in ("header", "footer"):
+        if v not in (None, "", AI_DO_NOT_USE):
+            W.append(f"{w} is ignored – the import always sets do_not_use on header/footer (layout components); remove the key")
+        return "layout"
+    if v is None or (isinstance(v, str) and not v.strip()):
+        W.append(f"{w} missing – Maya and the wireframe builder cannot use the component until Cody writes them (AI) in the step Checks and report; write them in the package (see references/spec-summary.md#ai_instructions)")
+        return "missing"
+    if not isinstance(v, str): F.append(f"{w} must be a string"); return None
+    if v == AI_DO_NOT_USE: return "do_not_use"
+    if re.sub(r"[\s-]+", "_", v.strip().lower()) == AI_DO_NOT_USE:
+        F.append(f"{w}: write exactly \"do_not_use\" (no spaces, capitals or quotes) – anything else is read as instructions"); return None
+    t = v.replace("\r\n", "\n").replace("\r", "\n"); lines = t.split("\n"); n_err = len(F)
+    pos = {}
+    for i, ln in enumerate(lines):
+        st = ln.strip().lower()
+        for key, rx in AI_SECTIONS:
+            if key not in pos and re.match(rx, st): pos[key] = i; break
+    missing = [k for k, _ in AI_SECTIONS if k not in pos]
+    if missing:
+        F.append(f"{w}: format – missing {', '.join(AI_LABELS[k] for k in missing)} (plain text, in this order: Purpose: / Usage Context: / * Use when: / * Do not use when: / Building Instructions:)")
+    elif [pos[k] for k, _ in AI_SECTIONS] != sorted(pos[k] for k, _ in AI_SECTIONS):
+        F.append(f"{w}: format – sections out of order (Purpose, Usage Context, * Use when, * Do not use when, Building Instructions)")
+    else:
+        purpose = (re.sub(r"^\s*purpose\s*:", "", lines[pos["purpose"]], flags=re.I) + " " + " ".join(lines[pos["purpose"] + 1:pos["usage"]])).strip()
+        if not purpose: F.append(f"{w}: Purpose is empty (one or two sentences)")
+        elif len(re.findall(r"[.!?](\s|$)", purpose)) > 2: W.append(f"{w}: Purpose has more than two sentences")
+        if any(x.strip() for x in lines[pos["usage"] + 1:pos["use"]]): F.append(f"{w}: text between 'Usage Context:' and '* Use when:'")
+        ends = {"use": pos["dont"], "dont": pos["build"], "build": len(lines)}
+        for key, (lo, hi) in AI_RANGES.items():
+            part = [x for x in lines[pos[key] + 1:ends[key]] if x.strip()]
+            bullets = [x for x in part if re.match(r"^\s*-\s+\S", x)]
+            loose = [x.strip() for x in part if not re.match(r"^\s*-\s+\S", x)]
+            if loose: F.append(f"{w}: under '{AI_LABELS[key]}' every line is a bullet '  - …' (found: \"{loose[0][:50]}\")")
+            if not bullets: F.append(f"{w}: no bullets under '{AI_LABELS[key]}'")
+            elif not lo <= len(bullets) <= hi: W.append(f"{w}: {len(bullets)} bullets under '{AI_LABELS[key]}' (Cody writes {lo}–{hi})")
+    if re.search(r"(^|\n)\s*#{1,6}\s|\*\*|__|`", t): F.append(f"{w}: markdown (headings, bold, code) – plain text only")
+    nw = len(t.split())
+    if nw > AI_MAX_WORDS: F.append(f"{w}: {nw} words (max {AI_MAX_WORDS})")
+    low = t.lower(); cl = sm.get("client") or {}
+    name = str(cl.get("name") or "").strip(); dom = str(cl.get("domain") or "").strip().lower(); slug = str(cl.get("slug") or "").strip().lower()
+    def has(x): return bool(x) and re.search(r"(?<![\w-])" + re.escape(x.lower()) + r"(?![\w-])", low)
+    stem = dom.split(".")[0] if dom else ""
+    hits = sorted({x for x in (name, dom, stem, stem.replace("-", " "), slug, slug.replace("-", " ")) if len(x) >= 4 and has(x)})
+    if hits: F.append(f"{w}: names the client ({', '.join(hits)}) – the instructions are generic: the component is reused with other content and in other projects")
+    else:
+        words = [x for x in re.findall(r"[^\W\d_]+", name) if len(x) >= 4 and x.lower() not in AI_GENERIC_NAME_WORDS]
+        hw = sorted({x for x in words if has(x)})
+        if hw: W.append(f"{w}: contains '{', '.join(hw)}' from the client name – no client, brand or website names in the instructions")
+    if re.search(r"\[:|data-sm-|data-fx|var\(--|</?[a-z][a-z0-9]*[\s>/]|[{}]\s*$", t, re.M):
+        F.append(f"{w}: implementation details (placeholders, data-sm markers, CSS variables, HTML, CSS) – describe purpose and use, not the code")
+    elif re.search(r"(?<![\w.])[.#][a-z][\w]*[-_][\w-]*", t):
+        W.append(f"{w}: looks like a class name or id – describe purpose and use, not the code")
+    if re.search(r"\b(migrat\w*|imported|import package|original (text|texts|content|images?|photos?)|current (text|texts|content|images?|photos?)|source (site|website)|old (site|website))\b", low):
+        W.append(f"{w}: mentions the migration or the current content – the instructions are for every future use of the component")
+    na = sorted(set(re.findall(r"[^\x00-\x7f]", t)))
+    wide = [x for x in na if ord(x) > 0xFFFF]
+    if wide: W.append(f"{w}: emoji or other 4-byte characters ({' '.join(wide[:6])}) – the import removes them (the database column cannot store them)")
+    if len(na) > len(wide): W.append(f"{w}: non-ASCII characters ({' '.join([x for x in na if ord(x) <= 0xFFFF][:6])}) – the import converts typographic characters to ASCII (’ → ', “ ” → \", – — → -, … → ...); write plain ASCII so the text stays as written")
+    toks = re.findall(r"[a-zà-ÿ]+", low); ne = sum(1 for x in toks if x in AI_NON_EN)
+    if toks and ne >= 5 and ne / len(toks) > 0.04: W.append(f"{w}: does not look English ({ne} non-English function words) – AI instructions are always English")
+    return "ready" if len(F) == n_err else None
+
 def main(pkg):
     F, W, ok = [], [], []
     def J(rel):
@@ -820,7 +898,7 @@ def main(pkg):
                 if level >= 1: F.append(f"menu '{name}': submenus only one level deep")
                 menu_items(m["children"], level + 1)
     menu_items(sm["menu"])
-    comps = {}; all_html = ""
+    comps = {}; all_html = ""; ai_status = {}
     for cj in glob.glob(os.path.join(pkg, "components", "*", "component.json")):
         c = json.load(open(cj, encoding="utf-8")); cdir = os.path.dirname(cj); comps[c["id"]] = c
         if os.path.basename(cdir) != c["id"]: F.append(f"component {c['id']}: folder has a different name")
@@ -840,6 +918,7 @@ def main(pkg):
         F.extend(repeater_rules(c, h))
         cpp = os.path.join(cdir, c.get("files", {}).get("css", "component.css"))
         if os.path.exists(cpp): heading_colour(c["id"], h, open(cpp, encoding="utf-8").read(), W)
+        ai_status[c["id"]] = ai_instructions_check(c, sm, F, W)
         if len(c.get("name", "")) > 30: W.append(f"component {c['id']}: name '{c['name']}' is {len(c['name'])} characters – the name in the CMS component list is short (≤ ±30, e.g. \"Header\", \"Diensten\"); the explanation goes in description")
         bs = bootstrap_classes(h)
         if bs: F.append(f"component {c['id']}: class(es) {', '.join(bs)} also exist in Bootstrap 4 (loaded in the CMS view) – use own names, e.g. .button, .service-card, .intro")
@@ -988,6 +1067,8 @@ def main(pkg):
         if any(c.get("over_hero") for c in comps.values()) and ":has([data-sm-hero])" not in bc: W.append("over_hero header without a rule for pages without a hero (base.css: body:not(:has([data-sm-hero])) …)")
     if any(c.get("over_hero") for c in comps.values()) and "data-sm-hero" not in all_html: F.append("over_hero header but no component root with data-sm-hero")
     ok.append(f"{len(js)} JS files: syntax and own scope")
+    cnt = {k: sum(1 for x in ai_status.values() if x == k) for k in ("ready", "do_not_use", "missing", "layout")}
+    ok.append(f"AI instructions: {cnt['ready']} written, {cnt['do_not_use']} do_not_use, {cnt['missing']} missing (Cody), {cnt['layout']} header/footer (always do_not_use)")
     return report(F, W, ok)
 
 def report(F, W, ok):

@@ -1,6 +1,6 @@
 {
   "name": "sitemanager-import",
-  "version": "2.0.0-beta.3",
+  "version": "2.0.0-beta.4",
   "description": "Build and check a SiteManager import package (spec sm-package/2): turn a finished website design or existing HTML into a zip that the SiteManager import turns into a working project.",
   "author": {
     "name": "SiteManager"

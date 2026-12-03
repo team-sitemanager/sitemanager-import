@@ -51,6 +51,7 @@ Components
 - [ ] every selector in component.css starts from the root (`#<root id>` / `[data-sm-comp="<id>"]`); page-wide rules (html/body) are in base.css
 - [ ] no `id` on the root (anchor = `data-sm-anchor`); CSS (component and base.css) and JS never select on an id, only `[data-sm-comp]` and classes; no `>`/`+`/`~` between two components
 - [ ] `component.json → name` short (≤ ±30 characters), the explanation in `description`
+- [ ] every content component has `ai_instructions`: English plain ASCII text, `Purpose:` / `Usage Context:` / `* Use when:` (3–5 `  - ` bullets) / `* Do not use when:` (2–4) / `Building Instructions:` (2–5), ≤ 320 words, no client/brand/domain, no current texts, no classes/ids/CSS; or exactly `do_not_use`; none on header/footer
 - [ ] every section, band or card with a dark/coloured background and light text has `data-theme="dark"`; a light surface with text inside it `data-theme="light"`
 - [ ] `sm-package.json` has `platform_classes`; sections sit in `.l-container*`; buttons are `.c-btn` (`data-button-type`, `ul.c-btn-group > li.c-btn-item`, `span.c-btn__label`), no own button class, no `.wrap`/own container, no legacy `.container/.row/.col-*`; `stylesheet.json → buttons[]` has `type` (no `class`), `dark` where a button sits on a dark surface; platform prefixes `c- l- u- s-` only for contract classes
 - [ ] every `:hover`/`:focus-visible` of a link (not a `.c-btn`) sets `color` and `text-decoration`; no Bootstrap 4 class names (`btn`, `card`, `lead`, `row`, `container`, `badge`, `nav`, `col-*`, …)

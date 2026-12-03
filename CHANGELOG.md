@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.0.0-beta.4 – 2026-12-03
+AI instructions per component (spec change 41, with the additions of change 42; confirmed by the platform, Q47).
+- `component.json → ai_instructions` (optional, recommended for every content component): English, plain ASCII, the platform format Purpose / Usage Context (Use when 3–5, Do not use when 2–4) / Building Instructions (2–5), max 320 words, generic (no client, brand, current content, classes). `"do_not_use"` keeps the component away from the AI (signature pieces). Not on header/footer: the import always sets `do_not_use` there. The import writes the text into the component without AI; without it, the platform generates them in the step Checks and report.
+- `check_package.py`: errors for format, length, client name/domain/slug and implementation details (the import uses the same rules to decide whether a text is valid); warnings for a missing value, bullet counts outside the ranges, a word from the client name, typographic characters (the import converts them to ASCII) and emoji (the import removes them), non-English text, a mention of the migration, or a value on header/footer. The summary line counts written / do_not_use / missing.
+- `expected_result.py`: new section "AI instructions" in the test plan.
+- `SKILL.md` (step 2, things that go wrong), `references/spec-summary.md#ai_instructions` (format + rules), `references/checklist.md`.
+
 ## 2.0.0-beta.3 – 2026-12-02
 Platform classes and buttons (spec change 39).
 - New: `references/platform-classes/v0.5/` (`platform-classes.md` = the contract incl. the rules for the skill, `platform-classes.json` = machine-readable class/attribute/variable lists). The contract is per boilerplate version; the skill reads the version from `sm-package.json → platform_classes` (required, e.g. `"0.5"`). An unknown version skips the class checks (warning).
