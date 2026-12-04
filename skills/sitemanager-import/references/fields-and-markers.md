@@ -30,8 +30,8 @@ The import turns `component.html` into a SiteManager code component: the **root*
 
 | `type` (written by extract_fields.py) | Marker | Rules |
 |---|---|---|
-| `text` | `data-sm-field` on an element without block children | inline `<em> <strong> <br> <small> <span> <a>` allowed; in `h1–h6`, `div`, `span`, `li`, `td`… **Not on a `<p>`** (no inline editing in the platform): a paragraph of text is `<div class="… field-text" data-sm-field="…">` |
-| `richtext` | `data-sm-field` on a **`<div>`** containing blocks (`p`, `ul`, `ol`, `h3`, `h4`, `blockquote`), or a div with `data-sm-type="richtext"` | only on a `div`, never on `p`, `h*`, `span`, `a` or in an attribute; a div with only inline content is a `text` field |
+| `text` | `data-sm-field` on an element without block children | **short labels only**: headings, eyebrows, button and link texts, a price, a phone number, an e-mail address, an address line, labels in lists ([Running text is rich text](#running-text-is-rich-text)); inline `<em> <strong> <br> <small> <span> <a>` allowed; in `h1–h6`, `div`, `span`, `li`, `td`… **Not on a `<p>`** (no inline editing in the platform) |
+| `richtext` | `data-sm-field` on a **`<div>`** containing blocks (`p`, `ul`, `ol`, `h3`, `h4`, `blockquote`), or a div with `data-sm-type="richtext"` | **every piece of running text**, also a single paragraph: `<div class="… field-text" data-sm-field="text"><p>…</p></div>`; only on a `div`, never on `p`, `h*`, `span`, `a`, inside an `<a>` or in an attribute; optional `editor` in `component.json` ([Running text is rich text](#running-text-is-rich-text)). A div with only inline content is a `text` field |
 | `image` | `data-sm-field` on `<img>` | `src` must be a `url` or `file` of a media item; value becomes `media:<id>`; album from `component.json → albums` |
 | `link` | `data-sm-field` on `<a>` (the `href`) | the visible text is a separate `text` field inside it (`<name>_text`); internal path, external URL, `tel:`, `mailto:`. In the HTML an internal link is a path (the preview works); `extract_fields.py` writes it as **`page:<slug>`** (or `page:<slug>#<anchor>`) in `default` and the placements. A document: `media:<id>` (type `file`). **A link to a page is always a field**: the import does not rewrite paths in fixed HTML (logo link in the footer: `logo_link`) |
 | `option` | `data-sm-field` + `data-sm-options="a\|b\|c"` on the element whose **class** switches; or `data-sm-option="<name>"` + `data-sm-options` (+ `data-sm-option-attr="data-…"` for an attribute) on any element, also next to its `data-sm-field` ([Content as a list of blocks](#content-as-a-list-of-blocks)); a heading level: `data-sm-tag="h1\|…\|h6"` → `<field>_level` | value = the option present in the class list, the value of the attribute, or the tag |
@@ -70,6 +70,32 @@ The platform button `.c-btn` (`data-button-type` primary/secondary/text, optiona
 
 A field inside a repeater item belongs to the item (`hours.day`), not to the component.
 
+## Running text is rich text
+
+Spec change 48. In the CMS a `text` field is one line without formatting; the client cannot make a word bold or add a link afterwards. So:
+
+- **Every piece of running text is a `richtext` field**, also when it is one paragraph or one short sentence: the block type `text` (also a short line such as the legal line of the footer), intros, descriptions in cards and features, the text of a review or a quote, the introduction of a section, a note under a form that is a sentence. Markup: the field on a `div` with a class, the text in `<p>`:
+
+  ```html
+  <div class="intro field-text" data-sm-field="text"><p>Onderhoud en herstellingen voor <strong>alle merken</strong>. <a href="/contact">Maak een afspraak</a>.</p></div>
+  ```
+
+  The value in `default` and in `pages/<slug>.json` is that HTML (`<p>`, `<strong>`, `<em>`, `<a>`; `<ul>`/`<ol>` only with the editor `basic`).
+- **Short labels stay `text`**: headings and titles (with `<em>`/`<br>`), eyebrows, button and link texts, a price, a phone number, an e-mail address, an address line, labels in lists (`list_item`, a day and a time, a name in a list).
+- **Text inside an `<a>`** (a card or tile that is one link) stays `text`: rich text can hold links, and a link inside a link is invalid. Make the card a non-link with a button if its description must be rich text.
+- **`editor`** (optional, per `richtext` field in `component.json`): which text editor the client gets.
+
+  | `editor` | Client can | Use for |
+  |---|---|---|
+  | `inline` | paragraphs with bold, italic, underline and links | running text (the default `extract_fields.py` writes) |
+  | `basic` | `inline` + lists and alignment | text that has or may get a list (`extract_fields.py` writes it when the value has a list) |
+  | `heading` | one title as a heading block | rarely |
+  | `full` | the project's full editor (images, buttons …) | only when the client must put images or buttons in the text |
+
+  The import passes it on as Cody does (only with Editor.js; ignored with CKEditor). `extract_fields.py` keeps a value set by hand.
+- **Links in rich text**: in `component.html` an internal link is a path (the preview works); `extract_fields.py` writes it as `page:<slug>` in the value, which becomes an internal link of the text editor. External URLs, `mailto:` and `tel:` stay as they are. **No anchor on another page** (`page:<slug>#anchor`, in rich text or in a link field): the import drops the anchor for now (the link goes to the top of the page); an anchor on the same page (`#anchor`) is fine.
+- **CSS**: style the field (`.field-text`, `.intro`), not the `p` inside it – a selector such as `:is(p,.field-text)` would then match both and double a margin. Spacing between paragraphs comes from `base.css`: `.field-text > * + * { margin-top: .75em }` (and `p { margin: 0 }`).
+
 ## Content as a list of blocks
 
 A **content group** – the stack of loose elements in one column (eyebrow, heading, text, buttons, a short list, a note …), usually the `.l-content-container` – is a **repeater with block types**: each element is a row of its own block type. In the CMS the client can then select, change, add, remove and reorder every element, and Cody can add a block that the design did not have yet. Never write a content group as fixed fields (`title`, `intro`, `button1_link`, `button2_link` …).
@@ -78,7 +104,7 @@ A **content group** – the stack of loose elements in one column (eyebrow, head
 <div class="l-content-container" data-sm-repeater="content">
   <div class="l-content-item" data-sm-item="eyebrow"><div class="eyebrow field-text" data-sm-field="eyebrow">Onze diensten</div></div>
   <div class="l-content-item" data-sm-item="heading"><h2 data-sm-field="heading" data-sm-tag="h1|h2|h3|h4|h5|h6">Alles voor uw wagen</h2></div>
-  <div class="l-content-item" data-sm-item="text"><div class="field-text" data-sm-field="text">Van onderhoud tot carrosserie.</div></div>
+  <div class="l-content-item" data-sm-item="text"><div class="field-text" data-sm-field="text"><p>Van onderhoud tot carrosserie.</p></div></div>
   <div class="l-content-item" data-sm-item="divider"><hr class="divider"></div>
   <div class="l-content-item" data-sm-item="buttons">
     <ul class="c-btn-group" data-sm-repeater="buttons">
@@ -107,7 +133,7 @@ The same kind of element has the **same name in every component** (Cody and the 
 | `eyebrow` | short label above a heading | `eyebrow` |
 | `heading` | title (h1–h6) | `heading`, `heading_level` (from `data-sm-tag`) |
 | `subheading` | subtitle | `subheading` (+ `subheading_level`) |
-| `text` | paragraph(s) | `text` (text or rich text) |
+| `text` | paragraph(s) | `text` (always rich text: `<p>` inside) |
 | `buttons` → `button` | button group → one button | `buttons` (repeater); `button_link`, `button_text`, `button_type` |
 | `list` → `list_item` | bullet list | `list` (repeater); `list_item` |
 | `features` → `feature` | list of title + text | `features` (repeater); `feature_title`, `feature_text` |
@@ -127,13 +153,13 @@ The same kind of element has the **same name in every component** (Cody and the 
 `component.json` (written by `extract_fields.py`; labels per block and field are kept on a new run):
 
 ```json
-{ "name": "content", "type": "repeater", "label": "Inhoud",
+{ "name": "content", "type": "repeater", "label": "Content",
   "blocks": [
-    { "name": "heading", "label": "Titel", "fields": [ { "name": "heading", "type": "text" },
+    { "name": "heading", "label": "Heading", "fields": [ { "name": "heading", "type": "text" },
         { "name": "heading_level", "type": "option", "options": ["h1", "h2", "h3", "h4", "h5", "h6"], "target": "tag", "default": "h2" } ] },
-    { "name": "text", "label": "Tekst", "fields": [ { "name": "text", "type": "text" } ] },
-    { "name": "buttons", "label": "Knoppen", "fields": [ { "name": "buttons", "type": "repeater", "blocks": [
-        { "name": "button", "label": "Knop", "fields": [ { "name": "button_link", "type": "link" },
+    { "name": "text", "label": "Text", "fields": [ { "name": "text", "type": "richtext", "editor": "inline" } ] },
+    { "name": "buttons", "label": "Buttons", "fields": [ { "name": "buttons", "type": "repeater", "blocks": [
+        { "name": "button", "label": "Button", "fields": [ { "name": "button_link", "type": "link" },
             { "name": "button_type", "type": "option", "options": ["primary", "secondary", "text"], "target": "attr:data-button-type", "default": "primary" },
             { "name": "button_text", "type": "text" } ] } ] } ] } ],
   "default": [
@@ -278,7 +304,7 @@ Ids **inside** a component may stay (`<nav id="menu">` with `aria-controls="menu
 
 ## Labels in the CMS form
 
-Optional in `component.json → fields[]` (kept by `extract_fields.py`): `label` (one string in the primary language, ≤ 100 characters; also for repeater sub-fields), `help` (≤ 300 characters, not on a repeater), `row_label` on a repeater (a fixed name or a template with a field of the item, e.g. `"{title}"`, ≤ 100 characters), and `block_labels` on the component (`{"<block>": "Label"}`). Without `label` the import derives one from the name (`Button1 text`).
+Optional in `component.json → fields[]` (kept by `extract_fields.py`): `label` (one string in **English**, ≤ 100 characters; also for repeater sub-fields), `help` (English, ≤ 300 characters, not on a repeater), `row_label` on a repeater (a fixed English name or a template with a field of the item, e.g. `"{title}"`, ≤ 100 characters), and `block_labels` on the component (`{"<block>": "Label"}`, English). The label of a block type is `blocks[].label` (English; `extract_fields.py` writes it from the vocabulary when it is missing: "Heading", "Text", "Buttons", "Button"). Without `label` the import derives an English one from the name (`Button1 text`). **Names and labels the CMS user sees are English** (spec change 49, `naming-rule.md`): the CMS is English and its users do not all speak the client's language – the content (field values) stays in the client's language. `check_package.py` warns for a label that does not look English.
 
 ## Forbidden in component.html
 
@@ -301,7 +327,7 @@ Every selector starts from the root: `[data-sm-comp="services"] .card{…}` – 
 
 ## From existing HTML: how to decide
 
-- Text a client would change (headings, intros, prices, hours, addresses, button labels) → field.
+- Text a client would change (headings, intros, prices, hours, addresses, button labels) → field: running text → `richtext` (a `div` with `<p>`), a short label → `text` ([Running text is rich text](#running-text-is-rich-text)).
 - A contact, request or booking form of the site itself → `<form data-sm-form>` ([Forms](#forms)); a form of an external service (iframe or script) → rebuild it as a platform form, or keep it as an `embed` field only when it is a real booking/ordering tool, not a contact form. Fixed micro-copy that belongs to the design (an arrow "→", a decorative number) → no field.
 - A list whose length may change (services, reviews, team, hours) → repeater; a fixed pair of columns → static fields.
 - Background photos are `<img>` with `object-fit: cover` (migration rule 8), so they become image fields.

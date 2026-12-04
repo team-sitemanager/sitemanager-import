@@ -18,9 +18,12 @@ exactly one email, recipient, texts per language, redirect), no action, no own s
 content as a list of blocks (spec change 45): block types per repeater (the first item of each type is the template, every row has a
 known _block), data-sm-tag (heading level), data-sm-option (class or data-/aria- attribute), button types, the naming rule (synonyms),
 content groups and numbered buttons still written as fixed fields, albums keys, one h1 per page counting the heading levels,
-header/footer with data-theme on the root and a header JS that compares path + query for aria-current (spec change 47).
+header/footer with data-theme on the root and a header JS that compares path + query for aria-current (spec change 47),
+running text as rich text (spec change 48): a text field with running text, a richtext value without a block, editor values,
+page:<slug>#anchor (the import drops the anchor),
+English names and labels in the CMS (spec change 49): component name, block labels, block_labels, field label/help, a fixed row_label, colour/font/button names in stylesheet.json.
 Output: ✓ passed checks, ⚠ warnings, ✗ errors. Exit code 1 if there are errors."""
-import json, os, sys, re, subprocess, glob, shutil
+import json, os, sys, re, subprocess, glob, shutil, html as htmlmod
 from bs4 import BeautifulSoup
 
 REQUIRED_FILES = ["sm-package.json", "stylesheet.json", "media.json", "base.css", "base.js", "design-log.md", "report.md", "preview/index.html", "effects/README.md"]
@@ -40,6 +43,8 @@ MAX_BYTES = 60000
 TAG_LEVELS = ("h1", "h2", "h3", "h4", "h5", "h6")
 VOID_EL = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"}
 BASE_CSS = [""]   # base.css of the package (own button variants)
+EDITORS = ("inline", "basic", "heading", "full")
+SENTENCE_RE = re.compile(r"[.!?…]\s+[A-ZÀ-ÖØ-Þ0-9€\"'“(]")
 INLINE = {"p", "h1", "h2", "h3", "h4", "h5", "h6", "span", "a", "em", "strong", "small", "b", "i", "label", "button", "q", "cite", "time", "abbr", "sup", "sub"}
 
 def split_sel(group):
@@ -399,6 +404,112 @@ def iter_defs(defs, prefix=""):
             for b in d.get("blocks") or []:
                 yield from iter_defs(b.get("fields"), prefix + str(d.get("name")) + "." + str(b.get("name")) + ":")
 
+# Common words of other languages than English (spec change 49): a label with one of them, or with an accented letter, does not look English.
+NON_EN_WORDS = set("""
+de het een en van met voor op naar bij uit tekst titel knop knoppen foto beeld inhoud lijst punt adres telefoon niveau soort achtergrond
+naam omschrijving optioneel leeg laten wordt krijgt ook gebruikt als niet dag uren openingsuren balk topbalk juridisch juridische regel
+diensten dienst andere uitgelichte linktekst aantal tegels tegel momenten weetje notitie bovenschrift prijs merk sociale navigatie
+reservaties stilstaand getoond bezoek kop inleiding wagens verhuur tweedehands contactgegevens troef troeven werkwijze arrangement
+arrangementen belofte bierkaart bieren klanten onderaan woord tussen kleur deze dit wat waar zijn heeft kies keuze afbeelding maar
+rood wit zwart grijs blauw groen geel oranje inkt schuim nacht kelder rook messing licht donker diep zacht gedempt asfalt grafiet
+staal brood papier gebrand gedoofd lijn sterk primair secundair tekstlink pijl
+rouge noir blanc gris bleu vert jaune rot schwarz weiss grau blau grün gelb
+le la les des du et avec pour titre texte bouton boutons lien liens adresse horaires accueil
+der das und mit für knopf schaltfläche bild überschrift
+los las con para título texto botón enlace imagen
+""".split())
+
+def non_english(t):
+    """Why a name/label does not look English: an accented letter or a common word of another language ('' = looks English).
+    Text in double quotes (an example of content) and {field} templates do not count."""
+    t = re.sub(r'"[^"]*"|“[^”]*”|\{\w+\}|<[^>]+>', " ", str(t))
+    acc = re.findall(r"[À-ÖØ-öø-ÿ]", t)
+    if acc: return f"accented letter {acc[0]}"
+    w = [x for x in re.findall(r"[a-zA-Z]+", t) if x.lower() in NON_EN_WORDS]
+    return f"'{w[0]}'" if w else ""
+
+def english_labels(c, W):
+    """Names and labels the CMS user sees are English (spec change 49); the content stays in the client's language."""
+    cid = c["id"]; hits = []
+    def chk(where, v):
+        if isinstance(v, str) and v.strip():
+            why = non_english(v)
+            if why: hits.append(f"{where} \"{v[:40]}\" ({why})")
+    chk("name", c.get("name"))
+    for k, v in (c.get("block_labels") or {}).items() if isinstance(c.get("block_labels"), dict) else []: chk(f"block_labels.{k}", v)
+    for nm, d in iter_defs(c.get("fields", [])):
+        if d.get("type") == "form": continue
+        chk(f"{nm}.label", d.get("label")); chk(f"{nm}.help", d.get("help"))
+        if isinstance(d.get("row_label"), str) and not re.search(r"\{\w+\}", d["row_label"]): chk(f"{nm}.row_label", d["row_label"])
+        for b in d.get("blocks") or []: chk(f"{nm}.{b.get('name')}.label (block)", b.get("label"))
+    if hits:
+        W.append(f"component {cid}: name/labels that do not look English – the CMS user sees them and the CMS is English (spec change 49; the content stays in the client's language): " + "; ".join(hits[:6]) + (f" … (+{len(hits) - 6})" if len(hits) > 6 else ""))
+
+def english_stylesheet_names(st, W):
+    """The name of colours, fonts and buttons in stylesheet.json is English (spec change 49): the CMS shows colours as swatches and text-editor colours."""
+    hits = []
+    for k in ("colors", "fonts", "buttons"):
+        for i, x in enumerate(st.get(k) or []):
+            if isinstance(x, dict) and isinstance(x.get("name"), str):
+                why = non_english(x["name"])
+                if why: hits.append(f"{k}[{i}] \"{x['name']}\" ({why})")
+    if hits: W.append("stylesheet.json: names that do not look English – the CMS shows them (colour palette, text editor; spec change 49): " + "; ".join(hits[:6]) + (f" … (+{len(hits) - 6})" if len(hits) > 6 else ""))
+
+def plain_text(v):
+    return re.sub(r"\s+", " ", htmlmod.unescape(re.sub(r"<[^>]+>", " ", v))).strip()
+
+def lang_strings(v):
+    """A text value: a string or an object per language code."""
+    if isinstance(v, str): return [v]
+    if isinstance(v, dict): return [x for x in v.values() if isinstance(x, str)]
+    return []
+
+def text_values(defs, vals, path="", block=None):
+    """(path, definition, value, block type) of every text/richtext value, also in repeater rows."""
+    by = {d.get("name"): d for d in defs or [] if isinstance(d, dict)}
+    for k, v in (vals or {}).items():
+        d = by.get(k)
+        if d is None: continue
+        if d.get("type") == "repeater" and isinstance(v, list):
+            for row in v:
+                if not isinstance(row, dict): continue
+                b = row.get("_block")
+                fs = next((x.get("fields") for x in d.get("blocks") or [] if x.get("name") == b), None) if d.get("blocks") else d.get("fields")
+                yield from text_values(fs, row, f"{path}{k}." + (f"{b}:" if b else ""), b)
+        elif d.get("type") in ("text", "richtext"):
+            for x in lang_strings(v): yield f"{path}{k}", d, x, block
+
+def richtext_checks(c, h, F, W):
+    """Running text is rich text (spec change 48): editor values, text fields with running text, rich text values without a block."""
+    cid = c["id"]; fields = c.get("fields", [])
+    for nm, d in iter_defs(fields):
+        if "editor" not in d: continue
+        if d.get("type") != "richtext": F.append(f"component {cid}: {nm}: editor only on a richtext field (this is {d.get('type')})")
+        elif d["editor"] not in EDITORS: F.append(f"component {cid}: {nm}: editor '{d['editor']}' – one of {', '.join(EDITORS)}")
+    soup = BeautifulSoup(h, "html.parser"); in_link, outside = set(), set()
+    for el in soup.find_all(attrs={"data-sm-field": True}):
+        rp = el.find_parent(attrs={"data-sm-repeater": True})
+        key = ((rp["data-sm-repeater"] if rp else ""), el["data-sm-field"])
+        (in_link if el.name != "a" and el.find_parent("a") else outside).add(key)
+    only_in_link = in_link - outside   # (nearest repeater, field) of text that sits inside an <a>
+    vals = {d["name"]: d.get("default") for d in fields if isinstance(d, dict) and "name" in d}
+    warned = set()
+    for path, d, v, block in text_values(fields, vals):
+        if path in warned or not v.strip(): continue
+        seg = path.split("."); name = seg[-1].split(":")[-1]
+        key = (seg[-2].split(":")[-1] if len(seg) > 1 else "", name)
+        if d["type"] == "text" and key not in only_in_link:
+            t = plain_text(v); why = []
+            if block == "text": why.append("a row of the block type text")
+            if len(t) > 100: why.append(f"{len(t)} characters")
+            if SENTENCE_RE.search(t): why.append("more than one sentence")
+            if why:
+                warned.add(path)
+                W.append(f"component {cid}: text field {path} holds running text ({', '.join(why)}) – running text is rich text: <div class=\"field-text\" data-sm-field=\"…\"><p>…</p></div>, so the client can add bold, italic and links (spec change 48)")
+        elif d["type"] == "richtext" and not re.match(r"\s*<(p|ul|ol|h[1-6]|blockquote|div|figure|table)\b", v):
+            warned.add(path)
+            W.append(f"component {cid}: rich text {path} has no block – write its value as <p>…</p> (spec change 48)")
+
 def heading_colour(cid, h, css, W):
     """a component (or a surface in it) that sets its own text colour without data-theme also colours its headings;
     otherwise the platform colours h1–h6 for the theme around it (light)."""
@@ -426,7 +537,7 @@ def field_meta(c, blocks):
     """label / help / row_label per field (also in repeater items and blocks), label per block type, block_labels per component."""
     F = []; cid = c["id"]
     def one(d, where):
-        if "label" in d and not (isinstance(d["label"], str) and 0 < len(d["label"]) <= 100): F.append(f"component {cid}: {where}.label must be one string (≤ 100 characters, primary language)")
+        if "label" in d and not (isinstance(d["label"], str) and 0 < len(d["label"]) <= 100): F.append(f"component {cid}: {where}.label must be one string (≤ 100 characters, English)")
         if "help" in d:
             if d.get("type") == "repeater": F.append(f"component {cid}: {where}: no help on a repeater")
             elif not (isinstance(d["help"], str) and len(d["help"]) <= 300): F.append(f"component {cid}: {where}.help must be a string ≤ 300 characters")
@@ -997,6 +1108,7 @@ def main(pkg):
         if k not in st: F.append(f"stylesheet.json lacks '{k}'")
     if isinstance(st.get("fonts_source"), str): W.append("stylesheet.json → fonts_source is a string; use an object {\"type\": \"google\", \"url\": \"…\"}")
     tokens = stylesheet_roles(pkg, st, F, W, ok)
+    english_stylesheet_names(st, W)
     media = {m.get("id"): m for m in media_l}; albums = {a["slug"] for a in sm["albums"]}
     if len(media) != len(media_l): F.append("media.json: duplicate ids")
     urls = {}
@@ -1175,12 +1287,14 @@ def main(pkg):
         ai_status[c["id"]] = ai_instructions_check(c, sm, F, W)
         jsp = os.path.join(cdir, c.get("files", {}).get("js", "component.js"))
         n_forms += form_checks(c, h, open(jsp, encoding="utf-8").read() if c.get("files", {}).get("js") and os.path.exists(jsp) else "", codes, F, W)
-        if len(c.get("name", "")) > 30: W.append(f"component {c['id']}: name '{c['name']}' is {len(c['name'])} characters – the name in the CMS component list is short (≤ ±30, e.g. \"Header\", \"Diensten\"); the explanation goes in description")
+        if len(c.get("name", "")) > 30: W.append(f"component {c['id']}: name '{c['name']}' is {len(c['name'])} characters – the name in the CMS component list is short (≤ ±30, e.g. \"Header\", \"Services\"); the explanation goes in description")
         bs = bootstrap_classes(h)
         if bs: F.append(f"component {c['id']}: class(es) {', '.join(bs)} also exist in Bootstrap 4 (loaded in the CMS view) – use own names, e.g. .button, .service-card, .intro")
         root_el = BeautifulSoup(h, "html.parser").find(True)
         blocks_html = {k.get("data-sm-block") for k in root_el.find_all(True, recursive=False)} if root_el else set()
         F.extend(field_meta(c, blocks_html))
+        richtext_checks(c, h, F, W)
+        english_labels(c, W)
         cp = os.path.join(cdir, c.get("files", {}).get("css", "component.css"))
         if os.path.exists(cp):
             root_el = BeautifulSoup(h, "html.parser").find(True)
@@ -1316,7 +1430,10 @@ def main(pkg):
     ok.append(f"{nv} field values in placements checked")
     pref = set()
     for p_ in glob.glob(os.path.join(pkg, "pages", "*.json")) + glob.glob(os.path.join(pkg, "components", "*", "component.json")):
-        pref |= set(re.findall(r'"page:([a-z0-9-]+)(?:#[^"]*)?"', open(p_, encoding="utf-8").read()))
+        txt_ = open(p_, encoding="utf-8").read()
+        pref |= set(re.findall(r'"page:([a-z0-9-]+)(?:#[^"\\]*)?\\?"', txt_))
+        anc = sorted(set(re.findall(r'page:[a-z0-9-]+#[^"\\\s]+', txt_)))
+        if anc: W.append(f"{os.path.relpath(p_, pkg)}: link to an anchor on another page ({', '.join(anc[:3])}{' …' if len(anc) > 3 else ''}) – the import drops the anchor for now (the link opens the top of the page); link to the page, or use #anchor on the same page (spec change 48)")
     for x in sorted(pref - set(slugs)): F.append(f"page:{x} does not exist in sm-package.json → pages")
     ok.append(f"{len(pref)} distinct page: links checked")
     js = [j for j in glob.glob(os.path.join(pkg, "**", "*.js"), recursive=True) if os.sep + "preview" + os.sep not in j]

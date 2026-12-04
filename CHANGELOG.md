@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.0.0-beta.9 – 2026-12-04
+Running text as rich text (spec change 48, Q54) and English names and labels in the CMS (spec change 49, Q55).
+- **Names and labels the CMS user sees are English** (spec change 49): component `name`, `blocks[].label`, `block_labels`, field `label` and `help`, a fixed `row_label`, option values. The content stays in the client's language (field values, alt, SEO, page slugs and titles, menu labels, album names, form texts). Replaces "in the primary language" of spec change 25 for labels. `references/naming-rule.md`, `fields-and-markers.md` (examples in English), `spec-summary.md`, `checklist.md`, `SKILL.md`.
+- The `name` of colours, fonts and buttons in `stylesheet.json` is English too (the CMS shows colours as swatches and text-editor colours); `check_package.py` warns for one that does not look English.
+- `extract_fields.py`: a block type without a label gets an English one from the vocabulary ("Heading", "Text", "Buttons", "Button", "List item"); labels set by hand are kept.
+- `check_package.py`: warning for a component name, block label, `block_labels`, field label/help or fixed `row_label` that does not look English (an accented letter or a common Dutch/French/German/Spanish word; text in double quotes and `{field}` do not count).
+- Every piece of running text is a `richtext` field, also a single paragraph: the block type `text`, intros, descriptions in cards and features, review texts, section introductions – `<div class="… field-text" data-sm-field="text"><p>…</p></div>`, value HTML with `<p>` (bold, italic, links). Short labels stay `text` (headings, eyebrows, button and link texts, price, phone, e-mail, an address line, labels in lists), and so does text inside an `<a>`. Style the field, not the `p` inside it; `base.css` gives the space between paragraphs.
+- Optional `editor` per `richtext` field in `component.json`: `inline` (paragraphs with bold, italic, underline and links), `basic` (+ lists and alignment), `heading`, `full`. The import passes it on as Cody does (Editor.js only).
+- `extract_fields.py`: writes `editor: "inline"` (`basic` when a value holds a list) and keeps a value set by hand; internal links inside a text or rich text value (`href="/path"`) become `page:<slug>`.
+- `check_package.py`: warnings for a `text` field with running text (more than ±100 characters, more than one sentence, or in a row of the type `text`; not inside an `<a>`), a `richtext` value without a block, `page:<slug>#anchor` (the import drops the anchor for now); errors for an `editor` outside the four values or on a field that is not `richtext`; `page:` links inside rich text values are checked too.
+- `expected_result.py` lists the rich text fields with their editor.
+- `SKILL.md`, `references/fields-and-markers.md#running-text-is-rich-text` (new), `spec-summary.md`, `checklist.md`.
+
 ## 2.0.0-beta.8 – 2026-12-04
 Header and footer in the layout (spec change 47, Q53).
 - Header and footer components always have `data-theme` on their root (`light` or `dark`, also a light header): they sit in the layout outside `main`, and without a theme the platform buttons have no colour. `check_package.py` warns.

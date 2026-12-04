@@ -133,7 +133,8 @@ Required keys: `spec`, `platform_classes` (version of the platform classes contr
   "ai_instructions": "Purpose:\n…\n\nUsage Context:\n* Use when:\n  - …\n* Do not use when:\n  - …\n\nBuilding Instructions:\n  - …",
   "files": { "html": "component.html", "css": "component.css" },
   "albums": { "image": "home", "cards.image": "home-services" },
-  "fields": [ { "name": "image", "type": "image", "album": "home", "default": "media:home/garage-gevel" } ],
+  "fields": [ { "name": "image", "type": "image", "album": "home", "default": "media:home/garage-gevel" },
+              { "name": "intro", "type": "richtext", "editor": "inline", "default": "<p>Onderhoud voor alle merken.</p>" } ],
   "effect": null,
   "libraries": [],
   "integrations": []
@@ -169,11 +170,18 @@ Building Instructions:
 
 - `id` = folder name (a-z0-9-). `files` may only contain `html`, `css`, `js`; each file ≤ 60 000 bytes.
 - `fields` is written by `extract_fields.py` (one source of truth: the HTML). `albums` maps an image field (or `repeater.field`, nested `repeater.repeater.field`; block types are not part of the key) to an album slug. Internal link values become `page:<slug>[#anchor]`.
-- Optional for the CMS form: per field `label` (string, primary language, ≤ 100), `help` (≤ 300, not on a repeater); per repeater `row_label` (`"Dienst"` or `"{title}"`); per component `block_labels` (`{"<block>": "Label"}`).
+- Optional for the CMS form: per field `label` (string, **English**, ≤ 100), `help` (English, ≤ 300, not on a repeater); per repeater `row_label` (`"Service"` or `"{title}"`); per block type `blocks[].label` (English: "Heading", "Text", "Buttons", "Button"); per component `block_labels` (`{"<block>": "Label"}`). The component `name` and the `name` of colours, fonts and buttons in `stylesheet.json` are English too (spec change 49: everything the CMS user sees as a name or label of the system is English, the content stays in the client's language; `check_package.py` warns for a label that does not look English).
 - Platform rules: no `id` on the root (anchor = `data-sm-anchor`), CSS/JS never on an id; menu in the markup of `[:swmenu:]` (`a.c-nav__item`, `div.c-nav__sub > ul`), active page by JS, no `menu_template`; skip link `data-sm-skip-link` (focus by the header JS); hero root `data-sm-hero`, fixed header root `data-sm-layer="top"`, pages without a hero via `body:not(:has([data-sm-hero]))` in base.css; repeaters only in block elements; text fields not on `<p>`. Details: `fields-and-markers.md`.
 - `over_hero: true` only on a header that lies fixed/transparent over the first section (CSS of the package; there is no fallback any more).
 - `effect` (premium only): see `effect-contract.md`.
 - `integrations`: names of `sm-package.json → integrations` whose embed field is in this component.
+
+### Running text and the text editor
+
+Spec change 48 (`fields-and-markers.md#running-text-is-rich-text`). Every piece of running text is `richtext` (`<div class="field-text" data-sm-field="text"><p>…</p></div>`, value HTML with `<p>`), also one paragraph: the block type `text`, intros, descriptions in cards, review texts, the introduction of a section. Short labels stay `text` (headings, eyebrows, button and link texts, price, phone, e-mail, an address line, labels in lists), and so does text inside an `<a>`.
+- `component.json`: a `richtext` field may have `"editor": "inline" | "basic" | "heading" | "full"` (`inline` = paragraphs with bold, italic, underline and links, the default for running text; `basic` + lists and alignment; `heading` a title as a heading block; `full` the project's editor, only for images or buttons in the text). The import passes it on as Cody does (Editor.js only).
+- Links in rich text: `page:<slug>` in the value (`extract_fields.py` converts the path) → an internal link of the text editor; external URLs, `mailto:`, `tel:` unchanged. No `page:<slug>#anchor` (in rich text or a link field): the import drops the anchor for now.
+- `check_package.py`: warnings for a `text` field with running text (more than ±100 characters, more than one sentence, or in a row of the type `text`; not inside an `<a>`), a `richtext` value without a block (`<p>`), `page:<slug>#anchor`; errors for an `editor` outside the four values or on a field that is not `richtext`.
 
 ### Content as a list of blocks
 
@@ -258,8 +266,8 @@ A JSON array:
 ```json
 {
   "colors": [
-    { "token": "--red",   "name": "Garage-rood", "value": "#e8182a", "role": "accent, primary button", "palette": "primary", "editor": ["light", "dark"] },
-    { "token": "--ink",   "name": "Inkt",  "value": "#151515", "role": "text, dark bands", "palette": "secondary", "surface": "dark", "editor": ["light"] },
+    { "token": "--red",   "name": "Garage red", "value": "#e8182a", "role": "accent, primary button", "palette": "primary", "editor": ["light", "dark"] },
+    { "token": "--ink",   "name": "Ink",   "value": "#151515", "role": "text, dark bands", "palette": "secondary", "surface": "dark", "editor": ["light"] },
     { "token": "--mist",  "name": "Mist",  "value": "#f4f3f1", "role": "light bands", "surface": "light" },
     { "token": "--white", "name": "Wit",   "value": "#ffffff", "role": "background", "editor": ["dark"] },
     { "token": "--red-deep", "name": "Rood diep", "value": "#b8101f", "role": "hover of the primary button, links on mist", "editor": ["light"] }

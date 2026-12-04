@@ -12,7 +12,8 @@ Internal link values (paths such as /, /diensten/banden, /contact#form) become p
 the href in component.html stays a path so the preview works.
 Buttons (spec change 39) are two fields: <name>_link on the <a class="c-btn"> (link) and <name>_text on its <span class="c-btn__label"> (text);
 a button without them, or with other names, is reported. Kept from an earlier run: label, help, row_label
-(per field and repeater sub-field), the label of a block type and the component's block_labels.
+(per field and repeater sub-field), the label of a block type and the component's block_labels. A block type without a label
+gets an English one ("Heading", "Text", "Buttons", "Button", "List item"; spec change 49: labels the CMS user sees are English).
 Content as a list of blocks (spec change 45): items with a block type (data-sm-item="heading") give the repeater "blocks"
 (one block per type, its fields from the first item of that type) and every row "_block"; a repeater inside an item is a field of
 its block with its own rows. data-sm-tag="h1|…|h6" on a heading adds the option <field>_level (target "tag"); data-sm-option="<name>" +
@@ -25,13 +26,21 @@ type, label (<label for>, <legend> or .s-label), required, width (style="--width
 layout (s-flexdir--row = "row"). Settings from attributes on the <form>: data-sm-recipient, data-sm-subject, data-sm-success,
 data-sm-error (or data-msg-success/-error on .s-form__msg), data-sm-redirect (a path becomes page:<slug>), data-sm-copy-to-visitor;
 submit = the label of the submit button. A text per language already in component.json is kept while its primary-language text
-is unchanged; a setting without an attribute keeps its earlier value. A placement keeps its own override object for the form."""
+is unchanged; a setting without an attribute keeps its earlier value. A placement keeps its own override object for the form.
+Running text is rich text (spec change 48): a richtext field gets "editor": "inline" ("basic" when a value holds a list) unless
+component.json already has one (kept); internal links inside a text or richtext value (href="/path") become href="page:<slug>"."""
 import json, os, sys, re, unicodedata
 from bs4 import BeautifulSoup, Tag
 
 INLINE_OK = {"em", "br", "strong", "small", "span", "a"}
 INTEG = {}
-KEEP = ("label", "help", "row_label")
+KEEP = ("label", "help", "row_label", "editor")
+# English label of a block type (spec change 49: names and labels the CMS user sees are English)
+BLOCK_LABELS = {"list_item": "List item", "button": "Button", "buttons": "Buttons", "heading": "Heading", "subheading": "Subheading",
+                "eyebrow": "Eyebrow", "text": "Text", "features": "Features", "feature": "Feature", "links": "Links", "link": "Link",
+                "divider": "Divider", "image": "Image", "icon": "Icon", "logo": "Logo", "contact": "Contact details", "phone": "Phone",
+                "email": "E-mail", "address": "Address", "social": "Social media", "rating": "Rating", "price": "Price", "quote": "Quote",
+                "badge": "Badge", "list": "List"}
 PRIMARY = [None]
 FORM_SETTINGS = (("recipient", "data-sm-recipient"), ("subject", "data-sm-subject"), ("success", "data-sm-success"),
                  ("error", "data-sm-error"), ("redirect", "data-sm-redirect"), ("copy_to_visitor", "data-sm-copy-to-visitor"))
@@ -390,7 +399,7 @@ def keep_meta(new, old, sub=False):
         od = o.get(d["name"])
         if not od: continue
         for k in KEEP:
-            if k in od: d[k] = od[k]
+            if k in od and (k != "editor" or d["type"] == "richtext"): d[k] = od[k]
         if sub and d["type"] == "option" and "default" in od: d["default"] = od["default"]   # default for a new row (spec change 45, Q52)
         if d["type"] == "repeater":
             if "blocks" in d:
@@ -401,6 +410,15 @@ def keep_meta(new, old, sub=False):
                         keep_meta(b["fields"], ob[b["name"]].get("fields", []), True)
             else:
                 keep_meta(d["fields"], od.get("fields", []), True)
+
+def block_labels(defs):
+    """A block type without label gets an English one (vocabulary, otherwise the type name in words); a label set by hand is kept."""
+    for d in defs:
+        if d["type"] != "repeater": continue
+        for b in d.get("blocks") or []:
+            if not b.get("label"): b["label"] = BLOCK_LABELS.get(b["name"]) or b["name"].replace("_", " ").capitalize()
+            block_labels(b["fields"])
+        block_labels(d.get("fields") or [])
 
 def row_fields(d, row):
     """The field definitions of one row of a repeater (its block when the repeater has block types)."""
@@ -417,8 +435,29 @@ def walk_values(defs, vals, fn, where):
                 if isinstance(row, dict): walk_values(row_fields(d, row), row, fn, f"{where}.{k}[{i}]")
         else: vals[k] = fn(d, vals[k], f"{where}.{k}")
 
+HREF_RE = re.compile(r'href="(/[^"]*)"')
+
 def link_values(defs, vals, warn, where):
-    walk_values(defs, vals, lambda d, v, w: to_page(v, warn, w) if d["type"] == "link" else v, where)
+    """Link fields → page:<slug>; internal links inside a text/richtext value too (spec change 48)."""
+    def fn(d, v, w):
+        if d["type"] == "link": return to_page(v, warn, w)
+        if d["type"] in ("text", "richtext") and isinstance(v, str) and "href=" in v:
+            return HREF_RE.sub(lambda m: 'href="' + to_page(m.group(1), warn, w) + '"', v)
+        return v
+    walk_values(defs, vals, fn, where)
+
+def set_editors(defs, vals):
+    """editor of a richtext field (spec change 48): kept when set by hand, otherwise inline, or basic when a value holds a list."""
+    seen = {}
+    walk_values(defs, vals, lambda d, v, w: (seen.setdefault(id(d), []).append(v), v)[1] if d["type"] == "richtext" else v, "")
+    def walk(ds):
+        for d in ds:
+            if d["type"] == "richtext" and "editor" not in d:
+                d["editor"] = "basic" if any(re.search(r"<(ul|ol)\b", str(x)) for x in seen.get(id(d), [])) else "inline"
+            if d["type"] == "repeater":
+                walk(d.get("fields") or [])
+                for b in d.get("blocks") or []: walk(b["fields"])
+    walk(defs)
 
 def set_albums(defs, alb, prefix=""):
     """albums: "<field>" or "<repeater>.<field>" (nested: "<repeater>.<repeater>.<field>"; block types are not part of the key)."""
@@ -466,8 +505,10 @@ def main(pkg):
         button_notes(html_, cid, warn)
         defs, vals = component_fields(html_, idx, err, cid)
         keep_meta(defs, comp.get("fields", []))
+        block_labels(defs)
         option_defaults(defs, vals)
         link_values(defs, vals, warn, cid)
+        set_editors(defs, vals)
         set_albums(defs, comp.get("albums", {}))
         for d in defs: d["default"] = vals[d["name"]]
         forms = component_forms(html_, comp.get("fields", []), err, warn, cid)

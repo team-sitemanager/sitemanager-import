@@ -6,6 +6,14 @@ Save it as the test plan, e.g. python3 expected_result.py <package> > tests/<cli
 import json, os, re, sys
 from bs4 import BeautifulSoup
 
+def rich(ds, pre=""):
+    """Rich text fields with their editor (spec change 48)."""
+    for d in ds:
+        if d["type"] == "richtext": yield f"{pre}{d['name']} ({d.get('editor', 'project editor')})"
+        if d["type"] == "repeater":
+            for x in d.get("fields") or []: yield from rich([x], pre + d["name"] + ".")
+            for b in d.get("blocks") or []: yield from rich(b["fields"], pre + d["name"] + ".")
+
 def main(pkg):
     J = lambda *p: json.load(open(os.path.join(pkg, *p), encoding="utf-8"))
     sm, st, media = J("sm-package.json"), J("stylesheet.json"), J("media.json")
@@ -91,7 +99,7 @@ def main(pkg):
         for cid in lay.get(area, []):
             cj = os.path.join(pkg, "components", cid, "component.json")
             c = json.load(open(cj, encoding="utf-8")) if os.path.exists(cj) else {"name": cid, "fields": []}
-            w(f"- [ ] {area} area: **{c.get('name')}** (`{cid}`) as a page component in the layout on every page (not a linked component on the pages), {len(c.get('fields', []))} fields with the defaults" + ("; lies over the hero (over_hero)" if c.get("over_hero") else "") + ("; embed: " + ", ".join(c["integrations"]) if c.get("integrations") else ""))
+            w(f"- [ ] {area} area: **{c.get('name')}** (`{cid}`) as a page component in the layout on every page (not a linked component on the pages), {len(c.get('fields', []))} fields with the defaults" + ("; lies over the hero (over_hero)" if c.get("over_hero") else "") + ("; embed: " + ", ".join(c["integrations"]) if c.get("integrations") else "") + ("; rich text: " + ", ".join(dict.fromkeys(rich(c.get("fields", [])))) if list(rich(c.get("fields", []))) else ""))
     w("- [ ] the layout keeps the template's own layout components that are not in the package (cookie banner, modals)")
     w("\n### AI instructions (db_pagecomp.ai_descr, for Maya and the wireframe builder)")
     for cj in sorted(__import__("glob").glob(os.path.join(pkg, "components", "*", "component.json"))):
@@ -132,6 +140,8 @@ def main(pkg):
             if lab: note.append(f"{lab}/{len(c['fields'])} fields with a label")
             lists = [d["name"] for d in c["fields"] if d["type"] == "repeater" and "blocks" in d]
             if lists: note.append("content as a list of blocks (one repeater block per type, rows in this order; the client can add, move and remove them): " + ", ".join(lists))
+            rt = list(dict.fromkeys(rich(c["fields"])))
+            if rt: note.append("rich text with its text editor, links work (spec change 48): " + ", ".join(rt))
             if root.find(attrs={"data-sm-logo": True}): note.append("logo = [:swlogo:]")
             if root.find(attrs={"data-sm-menu": True}): note.append("menu = [:swmenu:]")
             if root.find(attrs={"data-sm-languages": True}): note.append("languages = [:swlangmenu:]")
