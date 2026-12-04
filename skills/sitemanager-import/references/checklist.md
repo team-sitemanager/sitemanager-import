@@ -48,7 +48,7 @@ stylesheet.json
 
 Components
 - [ ] folder name = `id` (a-z0-9-); `type` header|content|footer; `files` only html/css/js, each ≤ 60 000 bytes; `over_hero` only on a header
-- [ ] component.html: one root (`section`/`header`/`footer`) with `data-sm-comp="<id>"`, no field on the root, every child of the root has a unique `data-sm-block`
+- [ ] component.html: one root (`section`/`header`/`footer`) with `data-sm-comp="<id>"`, no field on the root, all content in blocks with a unique `data-sm-block`; blocks may lie deeper (one common parent, the wrapper elements in between hold only the blocks); every image or video outside a repeater row is its own block (with its decoration), `block_labels` in English (spec change 50)
 - [ ] no `<script>`, `<style>`, `on*=`, `javascript:`, `<?`; tags balanced
 - [ ] every selector in component.css starts from the root (`#<root id>` / `[data-sm-comp="<id>"]`); page-wide rules (html/body) are in base.css
 - [ ] no `id` on the root (anchor = `data-sm-anchor`); CSS (component and base.css) and JS never select on an id, only `[data-sm-comp]` and classes; no `>`/`+`/`~` between two components

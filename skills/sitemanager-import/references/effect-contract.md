@@ -21,8 +21,10 @@ An effect is decoration on top of a finished section: canvas, WebGL, particle or
 
 ```html
 <section id="hero" data-sm-comp="hero" data-sm-effect="condensation" data-fx-seed="1407">
-  <img data-sm-block="background" class="bg" data-sm-field="image" src="…" alt="…" width="1920" height="1362" fetchpriority="high">
-  <canvas data-sm-block="effect" class="fx-canvas" aria-hidden="true"></canvas>
+  <div class="hero__bg" data-sm-block="background">   <!-- the image and its effect canvas: one block (spec change 50) -->
+    <img class="bg" data-fx="source" data-sm-field="image" src="…" alt="…" width="1920" height="1362" fetchpriority="high">
+    <canvas class="fx-canvas" aria-hidden="true"></canvas>
+  </div>
   <div data-sm-block="content">…</div>
 </section>
 ```

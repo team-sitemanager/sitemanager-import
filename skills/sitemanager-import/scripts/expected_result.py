@@ -120,7 +120,7 @@ def main(pkg):
         for i, pl in enumerate(pag["components"], 1):
             cdir = os.path.join(pkg, pl["component"]); c = json.load(open(os.path.join(cdir, "component.json"), encoding="utf-8"))
             soup = BeautifulSoup(open(os.path.join(cdir, "component.html"), encoding="utf-8").read(), "html.parser")
-            root = soup.find(True); blocks = [k.get("data-sm-block") for k in root.find_all(True, recursive=False)]
+            root = soup.find(True); blocks = [k.get("data-sm-block") for k in root.find_all(attrs={"data-sm-block": True})]
             vals = pl.get("fields") or {d["name"]: d.get("default") for d in c["fields"]}
             def rows(d):
                 v = vals.get(d["name"]) or []

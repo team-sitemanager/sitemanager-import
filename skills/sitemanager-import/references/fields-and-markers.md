@@ -22,7 +22,23 @@ The import turns `component.html` into a SiteManager code component: the **root*
 ```
 
 - Exactly **one root** element: `section` (content), `header` or `footer`, with `data-sm-comp="<id>"` (= folder name). Allowed on the root: classes, `aria-*`, `data-sm-effect`, `data-fx-*`, `data-sm-anchor`, `data-sm-hero` (the hero), `data-sm-layer="top"` (a header). **No `id` on the root**: the platform gives the root its own id (`scomp<item-id>`); an anchor is `data-sm-anchor`. No fields on the root.
-- Every **direct child** of the root has `data-sm-block="<name>"` (unique within the component). A purely decorative child (a canvas, an overlay) is a block too.
+- Every piece of content sits in a **block**: `data-sm-block="<name>"` (unique within the component). In the CMS each block is selectable on its own and gets its own edit buttons.
+- **Blocks may lie deeper than the root** (spec change 50), so the layout classes keep working: `section > .l-container > .l-grid-wrapper > .l-grid > .l-grid-area[data-sm-block]`. Rules: all blocks of a component have **the same parent** (the root or one element under it); the elements between the root and the blocks become the **wrapper** of the component and hold **only** the next wrapper element or the blocks (no fields, no text, no other elements; whitespace and comments are fine). A block is a normal element, never a void element (`img`, `hr` …): wrap an image in a `div` or `figure`.
+- **An image or a video is its own block, wherever it is** (spec change 50): a photo next to text, a background photo, a poster. Only then can the client select it in the CMS and replace it inline; in a block with other fields only the whole block is selectable. Name it `image` (or `media`, `background`), the text next to it `content`; with several, `<part>_image`. A decorative element of the image (an overlay, a coloured band, an effect canvas) goes **in the image block** or in the CSS (`::before`/`::after`), not next to the blocks. Inside a repeater row (cards, tiles, a block type `image` in a list of blocks) the image stays in its row: the row is what the client selects.
+
+```html
+<section data-sm-comp="visit">
+  <div class="l-container"><div class="l-grid-wrapper"><div class="l-grid">       <!-- wrapper: only the blocks -->
+    <div class="l-grid-area" data-sm-block="content">
+      <div class="l-content-container" data-sm-repeater="content">…</div>
+    </div>
+    <div class="l-grid-area" data-sm-block="image">
+      <div class="visit__media"><img data-sm-field="image" src="…" alt="…" width="2000" height="1335" loading="lazy"></div>
+    </div>
+  </div></div></div>
+</section>
+```
+- Name the blocks for the CMS in `component.json → block_labels`, in English: `{"content": "Content", "image": "Image"}`.
 - A block may itself be the repeater container (as above) or contain one.
 - One level holds either only static blocks or only repeater items.
 

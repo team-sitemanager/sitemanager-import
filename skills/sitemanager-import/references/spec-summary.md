@@ -8,6 +8,7 @@ The full spec is maintained by SiteManager; this summary covers everything a pac
 - [sm-package.json](#sm-packagejson)
 - [pages/<slug>.json](#pagesslugjson)
 - [components/<id>/](#componentsid)
+- [Blocks: image and content apart](#blocks-image-and-content-apart)
 - [Content as a list of blocks](#content-as-a-list-of-blocks)
 - [Forms](#forms)
 - [media.json](#mediajson)
@@ -175,6 +176,11 @@ Building Instructions:
 - `over_hero: true` only on a header that lies fixed/transparent over the first section (CSS of the package; there is no fallback any more).
 - `effect` (premium only): see `effect-contract.md`.
 - `integrations`: names of `sm-package.json → integrations` whose embed field is in this component.
+
+### Blocks: image and content apart
+
+Spec change 50 (`fields-and-markers.md#root-and-blocks`). Every image or video is its **own block** (`data-sm-block="image"` next to `data-sm-block="content"`), wherever it is (photo next to text, background, poster); its decoration (overlay, band, effect canvas) goes in the image block or the CSS. Blocks may lie **deeper than the root** (on the `.l-grid-area`s under `.l-container > .l-grid-wrapper > .l-grid`): all blocks share one parent; the elements in between are the wrapper and hold only the blocks. Names in `block_labels`, English. Inside a repeater row the image stays in the row.
+- `check_package.py`: errors for blocks with different parents, fields/text/other elements in the wrapper elements, nested blocks, a block on a void element; a warning for a block with an `image`/`video` field and other fields or a repeater.
 
 ### Running text and the text editor
 

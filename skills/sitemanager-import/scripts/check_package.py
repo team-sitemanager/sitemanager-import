@@ -21,7 +21,9 @@ content groups and numbered buttons still written as fixed fields, albums keys, 
 header/footer with data-theme on the root and a header JS that compares path + query for aria-current (spec change 47),
 running text as rich text (spec change 48): a text field with running text, a richtext value without a block, editor values,
 page:<slug>#anchor (the import drops the anchor),
-English names and labels in the CMS (spec change 49): component name, block labels, block_labels, field label/help, a fixed row_label, colour/font/button names in stylesheet.json.
+English names and labels in the CMS (spec change 49): component name, block labels, block_labels, field label/help, a fixed row_label, colour/font/button names in stylesheet.json,
+image and content in separate blocks (spec change 50): blocks may lie deeper than the root with one common parent, the wrapper elements
+hold only the blocks, an image/video field next to other fields or a repeater in one block (warning).
 Output: ✓ passed checks, ⚠ warnings, ✗ errors. Exit code 1 if there are errors."""
 import json, os, sys, re, subprocess, glob, shutil, html as htmlmod
 from bs4 import BeautifulSoup
@@ -72,6 +74,65 @@ def between_components(css):
     """Selectors that join two components with > + ~ (the platform may wrap a component in an extra div)."""
     return [x for x in css_selectors(css) if x.count("[data-sm-comp") >= 2 and re.search(r"\]\s*[>+~]", x)]
 
+MARKERS = ("data-sm-field", "data-sm-repeater", "data-sm-item", "data-sm-form", "data-sm-logo", "data-sm-menu", "data-sm-languages", "data-sm-integration", "data-sm-option", "data-sm-album")
+
+def block_elements(root):
+    """The static blocks of a component: every data-sm-block under the root (spec change 50: they may lie deeper than the root)."""
+    return root.find_all(attrs={"data-sm-block": True}) if root is not None else []
+
+def _content(el):
+    """Element children and non-empty text of an element (comments and whitespace do not count)."""
+    from bs4 import Comment, NavigableString
+    kids = [k for k in el.children if getattr(k, "name", None)]
+    txt = [k for k in el.children if isinstance(k, NavigableString) and not isinstance(k, Comment) and k.strip()]
+    return kids, txt
+
+def block_layout(c, r, W_):
+    """Spec change 50 – blocks may lie deeper than the root, so the layout classes keep working (l-container > l-grid-wrapper > l-grid >
+    l-grid-area): all blocks of a component have the same parent; the elements between the root and the blocks become the wrapper of the
+    component and hold only the next wrapper element or the blocks (no fields, text or other elements). An image or video next to content is
+    its own block (warning)."""
+    F = []; cid = c["id"]
+    bl = block_elements(r)
+    if not bl:
+        return [f"component {cid}: no data-sm-block – the content of a component sits in one or more blocks"]
+    for b in bl:
+        if b.find_parent(attrs={"data-sm-block": True}): F.append(f"component {cid}: block '{b['data-sm-block']}' inside block '{b.find_parent(attrs={'data-sm-block': True})['data-sm-block']}' – blocks are not nested")
+        if b.name in VOID_EL: F.append(f"component {cid}: block '{b['data-sm-block']}' on a void element <{b.name}> – the platform puts its edit button in the block: wrap it in a div")
+        for m in MARKERS:
+            if b.has_attr(m) and m != "data-sm-repeater": F.append(f"component {cid}: {m} on block '{b['data-sm-block']}' – put the field in the block, not on it")
+    parents = {id(b.parent) for b in bl}
+    if len(parents) > 1:
+        F.append(f"component {cid}: blocks with different parents ({', '.join(b['data-sm-block'] + ' in <' + b.parent.name + (' class=' + '.'.join(b.parent.get('class', [])) if b.parent.get('class') else '') + '>' for b in bl)}) – all blocks of a component have the same parent (spec change 50)")
+        return F
+    par = bl[0].parent
+    chain = []                                     # root … parent of the blocks
+    el = par
+    while el is not None and el is not r: chain.append(el); el = el.parent
+    if el is None: return F + [f"component {cid}: blocks outside the root"]
+    chain = [r] + chain[::-1]
+    for i, w in enumerate(chain):
+        kids, txt = _content(w)
+        allowed = bl if w is par else [chain[i + 1]]
+        extra = [k for k in kids if not any(k is a for a in allowed)]
+        what = "the root" if w is r else f"wrapper element <{w.name}{(' class=' + '.'.join(w.get('class', []))) if w.get('class') else ''}>"
+        if extra: F.append(f"component {cid}: {what} holds {', '.join('<' + k.name + '>' for k in extra[:4])} next to the blocks – the elements between the root and the blocks hold only the blocks; put it in a block (a decorative element in the image block or in the CSS; spec change 50)")
+        if txt: F.append(f"component {cid}: {what} holds text outside the blocks ('{txt[0].strip()[:30]}') – put it in a block (spec change 50)")
+        if w is not r:
+            for m in MARKERS:
+                if w.has_attr(m): F.append(f"component {cid}: {m} on {what} – the wrapper holds no fields or repeaters (spec change 50)")
+    # an image or video next to content: its own block (warning)
+    types = {d["name"]: d.get("type") for d in c.get("fields", []) if isinstance(d, dict)}
+    for b in bl:
+        reps = [x for x in b.find_all(attrs={"data-sm-repeater": True}) if not x.find_parent(attrs={"data-sm-repeater": True})]
+        if b.has_attr("data-sm-repeater"): reps.append(b)
+        fl = [x for x in b.find_all(attrs={"data-sm-field": True}) if not x.find_parent(attrs={"data-sm-repeater": True}) and not b.has_attr("data-sm-repeater")]
+        media = [x for x in fl if types.get(x["data-sm-field"]) in ("image", "video") or (x["data-sm-field"] not in types and x.name in ("img", "video"))]
+        other = [x for x in fl if x not in media and not x.find_parent(attrs={"data-sm-field": True})]
+        if media and (other or reps):
+            W_.append(f"component {cid}: block '{b['data-sm-block']}' holds the {types.get(media[0]['data-sm-field']) or 'image'} field '{media[0]['data-sm-field']}' and other content ({', '.join([x['data-sm-field'] for x in other[:3]] + [x['data-sm-repeater'] for x in reps[:2]])}) – in the CMS only the whole block is selectable and the image is not editable inline: give the image or video its own block (data-sm-block=\"image\" next to data-sm-block=\"content\"; blocks may lie deeper than the root, spec change 50)")
+    return F
+
 def html_rules(c, h, W_):
     F = []; cid = c["id"]
     for pat, what in ((r"<script\b", "<script>"), (r"<style\b", "<style>"), (r"\son[a-z]+\s*=", "on*= attribute"), (r"javascript:", "javascript: link"), (r"<\?", "<?")):
@@ -84,11 +145,8 @@ def html_rules(c, h, W_):
     if r.name not in ("section", "header", "footer"): F.append(f"component {cid}: root <{r.name}> (must be section/header/footer)")
     if r.get("data-sm-comp") != cid: F.append(f"component {cid}: root lacks data-sm-comp=\"{cid}\"")
     if r.has_attr("data-sm-field"): F.append(f"component {cid}: field on the root (wrapper) is not allowed")
-    names = []
-    for k in r.find_all(True, recursive=False):
-        b = k.get("data-sm-block")
-        if not b: F.append(f"component {cid}: child <{k.name}> of the root without data-sm-block")
-        else: names.append(b)
+    names = [b.get("data-sm-block") for b in block_elements(r)]
+    F.extend(block_layout(c, r, W_))
     if len(names) != len(set(names)): F.append(f"component {cid}: duplicate block names")
     for el in r.find_all(attrs={"data-sm-field": True}):
         n = el["data-sm-field"]
@@ -558,7 +616,7 @@ def field_meta(c, blocks):
         if not isinstance(bl, dict): F.append(f"component {cid}: block_labels must be an object {{block: label}}")
         else:
             for k, v in bl.items():
-                if k not in blocks: F.append(f"component {cid}: block_labels.{k} is not a data-sm-block of the root")
+                if k not in blocks: F.append(f"component {cid}: block_labels.{k} is not a data-sm-block of the component")
                 if not (isinstance(v, str) and v): F.append(f"component {cid}: block_labels.{k} must be a string")
     return F
 
@@ -1291,7 +1349,7 @@ def main(pkg):
         bs = bootstrap_classes(h)
         if bs: F.append(f"component {c['id']}: class(es) {', '.join(bs)} also exist in Bootstrap 4 (loaded in the CMS view) – use own names, e.g. .button, .service-card, .intro")
         root_el = BeautifulSoup(h, "html.parser").find(True)
-        blocks_html = {k.get("data-sm-block") for k in root_el.find_all(True, recursive=False)} if root_el else set()
+        blocks_html = {k.get("data-sm-block") for k in block_elements(root_el)}
         F.extend(field_meta(c, blocks_html))
         richtext_checks(c, h, F, W)
         english_labels(c, W)

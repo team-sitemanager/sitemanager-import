@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.0.0-beta.10 – 2026-12-04
+Image and content in separate blocks (spec change 50, Q56).
+- **Every image or video is its own block, wherever it is** (a photo next to text, a background photo, a poster): `data-sm-block="image"` next to `data-sm-block="content"`. In the CMS the client can then select the image on its own and replace it inline; in a block with other fields only the whole block is selectable. Decoration of the image (overlay, band, effect canvas) goes in the image block or the CSS. Inside a repeater row the image stays in the row.
+- **Blocks may lie deeper than the root**, so the layout classes keep working (`.l-container > .l-grid-wrapper > .l-grid > .l-grid-area[data-sm-block]`): all blocks of a component share one parent; the elements between the root and the blocks are the wrapper and hold only the blocks.
+- `check_package.py`: errors for blocks with different parents, a field, text or other element in the wrapper elements, nested blocks, a block on a void element (`img`) or a field on a block element; warning for a block with an `image`/`video` field and other fields or a repeater. `block_labels` may name any block of the component. `expected_result.py` lists the deeper blocks.
+- `SKILL.md`, `references/fields-and-markers.md#root-and-blocks` (example on the grid areas), `spec-summary.md` (new section), `effect-contract.md` (background image + canvas in one block), `checklist.md`.
+
 ## 2.0.0-beta.9 – 2026-12-04
 Running text as rich text (spec change 48, Q54) and English names and labels in the CMS (spec change 49, Q55).
 - **Names and labels the CMS user sees are English** (spec change 49): component `name`, `blocks[].label`, `block_labels`, field `label` and `help`, a fixed `row_label`, option values. The content stays in the client's language (field values, alt, SEO, page slugs and titles, menu labels, album names, form texts). Replaces "in the primary language" of spec change 25 for labels. `references/naming-rule.md`, `fields-and-markers.md` (examples in English), `spec-summary.md`, `checklist.md`, `SKILL.md`.
