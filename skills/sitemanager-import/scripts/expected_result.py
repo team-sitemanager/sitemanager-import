@@ -114,7 +114,11 @@ def main(pkg):
             soup = BeautifulSoup(open(os.path.join(cdir, "component.html"), encoding="utf-8").read(), "html.parser")
             root = soup.find(True); blocks = [k.get("data-sm-block") for k in root.find_all(True, recursive=False)]
             vals = pl.get("fields") or {d["name"]: d.get("default") for d in c["fields"]}
-            fd = [f"{d['name']}[{len(vals.get(d['name']) or [])}]" if d["type"] == "repeater" else d["name"] for d in c["fields"]]
+            def rows(d):
+                v = vals.get(d["name"]) or []
+                if "blocks" in d: return f"{d['name']}[{len(v)}: {', '.join(r.get('_block', '?') for r in v)}]"
+                return f"{d['name']}[{len(v)}]"
+            fd = [rows(d) if d["type"] == "repeater" else d["name"] for d in c["fields"]]
             e = c.get("effect"); note = []
             if c.get("over_hero"): note.append("lies over the hero (over_hero)")
             if c.get("integrations"): note.append("embed: " + ", ".join(c["integrations"]))
@@ -126,6 +130,8 @@ def main(pkg):
             if th: note.append("data-theme: " + ", ".join(th))
             lab = sum(1 for d in c["fields"] if d.get("label"))
             if lab: note.append(f"{lab}/{len(c['fields'])} fields with a label")
+            lists = [d["name"] for d in c["fields"] if d["type"] == "repeater" and "blocks" in d]
+            if lists: note.append("content as a list of blocks (one repeater block per type, rows in this order; the client can add, move and remove them): " + ", ".join(lists))
             if root.find(attrs={"data-sm-logo": True}): note.append("logo = [:swlogo:]")
             if root.find(attrs={"data-sm-menu": True}): note.append("menu = [:swmenu:]")
             if root.find(attrs={"data-sm-languages": True}): note.append("languages = [:swlangmenu:]")

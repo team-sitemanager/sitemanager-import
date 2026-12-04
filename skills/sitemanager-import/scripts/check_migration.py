@@ -55,8 +55,9 @@ def main(path, md=False):
     odd = []
     for rep in s.find_all(attrs={"data-sm-repeater": True}):
         its = rep.find_all(attrs={"data-sm-item": True}, recursive=False)
-        sig = {(i.name, " ".join(sorted(i.get("class", [])))) for i in its}
-        if len(sig) > 1: odd.append(rep["data-sm-repeater"])
+        groups = {}   # with block types (spec change 45) the items of one type are compared
+        for i in its: groups.setdefault((i.get("data-sm-item") or "").strip(), set()).add((i.name, " ".join(sorted(i.get("class", [])))))
+        if any(len(g) > 1 for g in groups.values()): odd.append(rep["data-sm-repeater"])
     r(6, "OK" if not odd else "FAIL", f"{len(s.find_all(attrs={'data-sm-repeater': True}))} repeaters with identical siblings; <table> {len(s.find_all('table'))}, <address> {len(s.find_all('address'))}, <blockquote> {len(s.find_all('blockquote'))}, <ul>/<ol> {len(s.find_all(['ul','ol']))}" + (f"; unequal items in: {odd}" if odd else ""))
     # 7 all text in the HTML
     inj = re.findall(r"innerHTML|insertAdjacentHTML|document\.write", js); tc = len(re.findall(r"textContent\s*[:=]", js))

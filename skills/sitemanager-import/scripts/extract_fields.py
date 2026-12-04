@@ -12,7 +12,13 @@ Internal link values (paths such as /, /diensten/banden, /contact#form) become p
 the href in component.html stays a path so the preview works.
 Buttons (spec change 39) are two fields: <name>_link on the <a class="c-btn"> (link) and <name>_text on its <span class="c-btn__label"> (text);
 a button without them, or with other names, is reported. Kept from an earlier run: label, help, row_label
-(per field and repeater sub-field) and the component's block_labels.
+(per field and repeater sub-field), the label of a block type and the component's block_labels.
+Content as a list of blocks (spec change 45): items with a block type (data-sm-item="heading") give the repeater "blocks"
+(one block per type, its fields from the first item of that type) and every row "_block"; a repeater inside an item is a field of
+its block with its own rows. data-sm-tag="h1|…|h6" on a heading adds the option <field>_level (target "tag"); data-sm-option="<name>" +
+data-sm-options (+ data-sm-option-attr="data-…") adds an option that switches a class or an attribute (target "class" / "attr:<attribute>").
+Every option field lists its options; an option field in a repeater gets "default" (the value of a new row, Q52): kept from
+component.json, otherwise the value of the first item of that type (heading level h1 → h2). An item on a void element is an error. albums: "<field>", "<repeater>.<field>" (nested repeaters: "<repeater>.<repeater>.<field>").
 Forms (spec change 43/44): a <form data-sm-form="<name>"> becomes one field {"name", "type": "form", "fields": [...], recipient,
 subject, submit, success, error, redirect, copy_to_visitor}. Per control (input/select/textarea; radio and checkbox per group):
 type, label (<label for>, <legend> or .s-label), required, width (style="--width: 50%"), placeholder, autocomplete, options,
@@ -71,67 +77,155 @@ def src_to_media(src, idx):
 
 def inner(el): return "".join(str(c) for c in el.contents).strip()
 
+TAG_LEVELS = ["h1", "h2", "h3", "h4", "h5", "h6"]
+
+def option_value(el, opts, attr):
+    """The current value of an option: the value of its attribute, or the option present in the class list."""
+    if attr: return el.get(attr, "")
+    cls = el.get("class", [])
+    return next((o for o in opts if o in cls), opts[0] if opts else "")
+
 def field_of(el, idx, err, cid):
+    """(type, value, extra keys of the field definition) of an element with data-sm-field."""
     if el.has_attr("data-sm-integration"):
         n = el["data-sm-integration"]
-        if n not in INTEG: err.append(f"{cid}: integration {n} is not in sm-package.json → integrations"); return "embed", ""
-        return "embed", INTEG[n]
-    if el.has_attr("data-sm-options"):
-        opts = el["data-sm-options"].split("|"); cls = el.get("class", [])
-        return "option", next((o for o in opts if o in cls), opts[0])
-    if el.has_attr("data-sm-color"): return "color", el["data-sm-color"]
-    if el.has_attr("data-sm-album"): return "album", el["data-sm-album"]
+        if n not in INTEG: err.append(f"{cid}: integration {n} is not in sm-package.json → integrations"); return "embed", "", {}
+        return "embed", INTEG[n], {}
+    if el.has_attr("data-sm-options") and not el.has_attr("data-sm-option"):
+        opts = [o for o in el["data-sm-options"].split("|") if o]
+        return "option", option_value(el, opts, None), {"options": opts}
+    if el.has_attr("data-sm-color"): return "color", el["data-sm-color"], {}
+    if el.has_attr("data-sm-album"): return "album", el["data-sm-album"], {}
     if el.name in ("video", "audio"):
         ref = src_to_media(el.get("src", "") or (el.find("source") or {}).get("src", ""), idx)
         if not ref: err.append(f"{cid}: {el.name} without a media item in media.json")
-        return el.name, ref
-    if el.name == "svg": return "icon", str(el)
+        return el.name, ref, {}
+    if el.name == "svg": return "icon", str(el), {}
     if el.name == "img":
         ref = src_to_media(el.get("src", ""), idx)
         if not ref: err.append(f"{cid}: image without a media item in media.json: {el.get('src')}")
-        return "image", ref
-    if el.name == "a": return "link", el.get("href", "")
+        return "image", ref, {}
+    if el.name == "a": return "link", el.get("href", ""), {}
     blocks = [c for c in el.children if isinstance(c, Tag) and c.name in ("p", "ul", "ol", "h3", "h4", "blockquote")]
-    if blocks or el.get("data-sm-type") == "richtext": return "richtext", inner(el)
+    if blocks or el.get("data-sm-type") == "richtext": return "richtext", inner(el), {}
     for t in el.find_all(True):
         if t.name not in INLINE_OK: err.append(f"{cid}: field '{el.get('data-sm-field')}' contains <{t.name}> (text allows inline tags only; use a div for rich text)")
-    return "text", inner(el)
+    return "text", inner(el), {}
+
+def own_scope(el, scope):
+    """True when no repeater container or item lies between el and scope (el belongs to this level)."""
+    if el is scope: return True
+    p = el.parent
+    while p is not None and p is not scope:
+        if p.has_attr("data-sm-repeater") or p.has_attr("data-sm-item"): return False
+        p = p.parent
+    return True
+
+def add_field(out, n, t, v, extra, err, cid):
+    if n in out:
+        if out[n][:2] != (t, v): err.append(f"{cid}: field '{n}' occurs more than once with a different value")
+        return
+    out[n] = (t, v, extra)
 
 def fields_in(scope, idx, err, cid, include_self=False):
+    """Fields of one level: data-sm-field, the heading level of data-sm-tag (<field>_level) and data-sm-option (spec change 45)."""
     out = {}
-    cand = ([scope] if include_self and scope.has_attr("data-sm-field") else []) + scope.find_all(attrs={"data-sm-field": True})
+    mark = lambda e: e.has_attr("data-sm-field") or e.has_attr("data-sm-option") or e.has_attr("data-sm-tag")
+    cand = ([scope] if include_self and mark(scope) else []) + scope.find_all(mark)
     for el in cand:
-        if el is not scope:
-            p = el.parent; skip = False
-            while p is not None and p is not scope:
-                if p.has_attr("data-sm-repeater") or p.has_attr("data-sm-item"): skip = True; break
-                p = p.parent
-            if skip: continue
+        if el is not scope and not own_scope(el, scope): continue
         if el.find_parent(attrs={"data-sm-form": True}):
-            err.append(f"{cid}: field '{el.get('data-sm-field')}' is inside the form – the import replaces the whole <form>, so fields inside it are lost"); continue
-        n = el["data-sm-field"]; t, v = field_of(el, idx, err, cid)
-        if n in out:
-            if out[n] != (t, v): err.append(f"{cid}: field '{n}' occurs more than once with a different value")
-            continue
-        out[n] = (t, v)
+            err.append(f"{cid}: field '{el.get('data-sm-field') or el.get('data-sm-option')}' is inside the form – the import replaces the whole <form>, so fields inside it are lost"); continue
+        if el.has_attr("data-sm-field"):
+            n = el["data-sm-field"]; t, v, ex = field_of(el, idx, err, cid)
+            add_field(out, n, t, v, ex, err, cid)
+            if el.has_attr("data-sm-tag"):
+                opts = [o for o in el["data-sm-tag"].split("|") if o]
+                bad = [o for o in opts if o not in TAG_LEVELS]
+                if bad or el.name not in TAG_LEVELS: err.append(f"{cid}: field '{n}': data-sm-tag only on h1–h6 with values h1–h6 (got <{el.name}> {el['data-sm-tag']})")
+                elif el.name not in opts: err.append(f"{cid}: field '{n}': data-sm-tag must contain the heading's own tag {el.name}")
+                add_field(out, n + "_level", "option", el.name, {"options": opts, "target": "tag"}, err, cid)
+        elif el.has_attr("data-sm-tag"): err.append(f"{cid}: data-sm-tag on <{el.name}> without data-sm-field – the level belongs to a heading field")
+        if el.has_attr("data-sm-option"):
+            n = el["data-sm-option"]; opts = [o for o in el.get("data-sm-options", "").split("|") if o]; attr = el.get("data-sm-option-attr")
+            if not opts: err.append(f"{cid}: option '{n}' without data-sm-options")
+            v = option_value(el, opts, attr)
+            if opts and v not in opts: err.append(f"{cid}: option '{n}': current value '{v}' is not in data-sm-options")
+            add_field(out, n, "option", v, {"options": opts, "target": f"attr:{attr}" if attr else "class"}, err, cid)
     return out
+
+def nearest_repeater(el):
+    p = el.parent
+    while p is not None and not p.has_attr("data-sm-repeater"): p = p.parent
+    return p
+
+def items_of(rep):
+    """The items of a repeater: data-sm-item elements whose nearest repeater container is rep (not those of a nested repeater)."""
+    return [it for it in rep.find_all(attrs={"data-sm-item": True}) if nearest_repeater(it) is rep]
+
+def reps_in(scope):
+    """Repeater containers of one level (not inside an item or another repeater below scope)."""
+    out = []
+    for rep in scope.find_all(attrs={"data-sm-repeater": True}):
+        p = rep.parent; ok = True
+        while p is not None and p is not scope:
+            if p.has_attr("data-sm-item") or p.has_attr("data-sm-repeater"): ok = False; break
+            p = p.parent
+        if ok: out.append(rep)
+    return out
+
+VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"}
+
+def item_fields(it, idx, err, cid):
+    if it.name in VOID: err.append(f"{cid}: data-sm-item on a void element <{it.name}> – an item is an ordinary element (div, li …) with the element inside it; every row gets [:cmsquickedit:] as its first child")
+    defs, row = {}, {}
+    for k, (t, v, ex) in fields_in(it, idx, err, cid, include_self=True).items():
+        defs[k] = {"name": k, "type": t, **ex}; row[k] = v
+    for rep in reps_in(it):
+        d, rows = repeater_def(rep, idx, err, cid)
+        if d is None: continue
+        if d["name"] in defs: err.append(f"{cid}: '{d['name']}' is both a field and a repeater in one item")
+        defs[d["name"]] = d; row[d["name"]] = rows
+    return defs, row
+
+def repeater_def(rep, idx, err, cid):
+    """Definition + rows of a repeater. Items with a block type (data-sm-item="heading", spec change 45) give "blocks":
+    one block per type, the first item of each type is its template, every row carries "_block"."""
+    n = rep["data-sm-repeater"]
+    if rep.find_parent(attrs={"data-sm-form": True}): err.append(f"{cid}: repeater '{n}' is inside the form (lost in the import)"); return None, None
+    items = items_of(rep)
+    types = [(it.get("data-sm-item") or "").strip() for it in items]
+    d = {"name": n, "type": "repeater"}; rows = []
+    if any(types):
+        if not all(types): err.append(f"{cid}: repeater '{n}': some items have a block type (data-sm-item=\"…\") and some not – give every item its type")
+        blocks = {}
+        for it, b in zip(items, types):
+            b = b or "item"
+            if not re.fullmatch(r"[a-z][a-z0-9_]*", b): err.append(f"{cid}: repeater '{n}': block type '{b}' (a-z, 0-9, _)")
+            sub, row = item_fields(it, idx, err, cid)
+            bl = blocks.setdefault(b, {})
+            for k, sd in sub.items(): bl.setdefault(k, sd)
+            rows.append({"_block": b, **row})
+        d["blocks"] = [{"name": b, "fields": list(f.values())} for b, f in blocks.items()]
+    else:
+        sub = {}
+        for it in items:
+            sd, row = item_fields(it, idx, err, cid)
+            for k, x in sd.items(): sub.setdefault(k, x)
+            rows.append(row)
+        d["fields"] = list(sub.values())
+    if rep.has_attr("data-sm-max"): d["max"] = int(rep["data-sm-max"])
+    return d, rows
 
 def component_fields(html, idx, err, cid):
     root = BeautifulSoup(html, "html.parser").find(True)
     defs, vals = [], {}
-    for n, (t, v) in fields_in(root, idx, err, cid).items():
-        defs.append({"name": n, "type": t}); vals[n] = v
-    for rep in root.find_all(attrs={"data-sm-repeater": True}):
-        if rep.find_parent(attrs={"data-sm-form": True}): err.append(f"{cid}: repeater '{rep['data-sm-repeater']}' is inside the form (lost in the import)"); continue
-        n = rep["data-sm-repeater"]; items = rep.find_all(attrs={"data-sm-item": True}, recursive=False) or rep.find_all(attrs={"data-sm-item": True})
-        sub, rows = {}, []
-        for it in items:
-            vs = fields_in(it, idx, err, cid, include_self=True)
-            for k, (t, _) in vs.items(): sub.setdefault(k, t)
-            rows.append({k: v for k, (t, v) in vs.items()})
-        d = {"name": n, "type": "repeater", "fields": [{"name": k, "type": t} for k, t in sub.items()]}
-        if rep.has_attr("data-sm-max"): d["max"] = int(rep["data-sm-max"])
-        defs.append(d); vals[n] = rows
+    for n, (t, v, ex) in fields_in(root, idx, err, cid).items():
+        defs.append({"name": n, "type": t, **ex}); vals[n] = v
+    for rep in reps_in(root):
+        d, rows = repeater_def(rep, idx, err, cid)
+        if d is None: continue
+        defs.append(d); vals[d["name"]] = rows
     return defs, vals
 
 def button_notes(html, cid, warn):
@@ -289,28 +383,74 @@ def component_forms(html, old_defs, err, warn, cid):
         out.append(form_field(form, n, olds.get(n), err, warn, cid))
     return out
 
-def keep_meta(new, old):
-    """Copy label/help/row_label of the earlier component.json (also for repeater sub-fields)."""
-    o = {d["name"]: d for d in old}
+def keep_meta(new, old, sub=False):
+    """Copy label/help/row_label of the earlier component.json (also for repeater sub-fields and the label of a block)."""
+    o = {d["name"]: d for d in old if isinstance(d, dict) and "name" in d}
     for d in new:
-        if d["name"] not in o: continue
+        od = o.get(d["name"])
+        if not od: continue
         for k in KEEP:
-            if k in o[d["name"]]: d[k] = o[d["name"]][k]
+            if k in od: d[k] = od[k]
+        if sub and d["type"] == "option" and "default" in od: d["default"] = od["default"]   # default for a new row (spec change 45, Q52)
         if d["type"] == "repeater":
-            os_ = {x["name"]: x for x in o[d["name"]].get("fields", [])}
-            for sd in d["fields"]:
-                for k in KEEP:
-                    if k in os_.get(sd["name"], {}): sd[k] = os_[sd["name"]][k]
+            if "blocks" in d:
+                ob = {b.get("name"): b for b in od.get("blocks", []) if isinstance(b, dict)}
+                for b in d["blocks"]:
+                    if b["name"] in ob:
+                        if "label" in ob[b["name"]]: b["label"] = ob[b["name"]]["label"]
+                        keep_meta(b["fields"], ob[b["name"]].get("fields", []), True)
+            else:
+                keep_meta(d["fields"], od.get("fields", []), True)
+
+def row_fields(d, row):
+    """The field definitions of one row of a repeater (its block when the repeater has block types)."""
+    if "blocks" in d: return next((b["fields"] for b in d["blocks"] if b["name"] == row.get("_block")), [])
+    return d.get("fields", [])
+
+def walk_values(defs, vals, fn, where):
+    by = {d["name"]: d for d in defs}
+    for k in list(vals):
+        d = by.get(k)
+        if d is None: continue
+        if d["type"] == "repeater" and isinstance(vals[k], list):
+            for i, row in enumerate(vals[k]):
+                if isinstance(row, dict): walk_values(row_fields(d, row), row, fn, f"{where}.{k}[{i}]")
+        else: vals[k] = fn(d, vals[k], f"{where}.{k}")
 
 def link_values(defs, vals, warn, where):
+    walk_values(defs, vals, lambda d, v, w: to_page(v, warn, w) if d["type"] == "link" else v, where)
+
+def set_albums(defs, alb, prefix=""):
+    """albums: "<field>" or "<repeater>.<field>" (nested: "<repeater>.<repeater>.<field>"; block types are not part of the key)."""
     for d in defs:
-        v = vals.get(d["name"])
-        if d["type"] == "link": vals[d["name"]] = to_page(v, warn, f"{where}.{d['name']}")
-        elif d["type"] == "repeater" and isinstance(v, list):
-            links = [s["name"] for s in d["fields"] if s["type"] == "link"]
-            for i, row in enumerate(v):
-                for k in links:
-                    if k in row: row[k] = to_page(row[k], warn, f"{where}.{d['name']}[{i}].{k}")
+        key = prefix + d["name"]
+        if d["type"] == "image" and key in alb: d["album"] = alb[key]
+        if d["type"] == "repeater":
+            set_albums(d.get("fields") or [], alb, key + ".")
+            for b in d.get("blocks") or []: set_albums(b["fields"], alb, key + ".")
+
+def option_defaults(defs, rows):
+    """Default of an option field in a repeater row = the value for a NEW row the client adds in the CMS (spec change 45, Q52).
+    A default already in component.json is kept; otherwise the value of the first item of that block type (the template);
+    a heading level h1 becomes h2 (a new heading in a list is rarely the page title – write h1 by hand where it is)."""
+    for d in defs:
+        if d["type"] != "repeater": continue
+        groups = [(b["fields"], [r for r in rows.get(d["name"]) or [] if r.get("_block") == b["name"]]) for b in d["blocks"]] if "blocks" in d else [(d["fields"], rows.get(d["name"]) or [])]
+        for fields, rs in groups:
+            first = rs[0] if rs else {}
+            for f in fields:
+                if f["type"] == "option" and "default" not in f and f["name"] in first:
+                    v = first[f["name"]]
+                    if f.get("target") == "tag" and v == "h1" and "h2" in (f.get("options") or []): v = "h2"
+                    f["default"] = v
+            for f in fields:
+                if f["type"] == "repeater": option_defaults([f], {f["name"]: [x for r in rs for x in (r.get(f["name"]) or [])]})
+
+def summary(d):
+    if d["type"] == "repeater" and "blocks" in d: return d["name"] + "[" + ",".join(b["name"] for b in d["blocks"]) + "]"
+    if d["type"] == "repeater": return d["name"] + "[]"
+    if d["type"] == "form": return d["name"] + f"{{form: {len(d['fields'])}}}"
+    return d["name"]
 
 def main(pkg):
     idx = media_index(pkg); err = []; per = {}; warn = []
@@ -326,14 +466,10 @@ def main(pkg):
         button_notes(html_, cid, warn)
         defs, vals = component_fields(html_, idx, err, cid)
         keep_meta(defs, comp.get("fields", []))
+        option_defaults(defs, vals)
         link_values(defs, vals, warn, cid)
-        alb = comp.get("albums", {})
-        for d in defs:
-            if d["type"] == "image" and d["name"] in alb: d["album"] = alb[d["name"]]
-            if d["type"] == "repeater":
-                for s in d["fields"]:
-                    if s["type"] == "image" and d["name"] + "." + s["name"] in alb: s["album"] = alb[d["name"] + "." + s["name"]]
-            d["default"] = vals[d["name"]]
+        set_albums(defs, comp.get("albums", {}))
+        for d in defs: d["default"] = vals[d["name"]]
         forms = component_forms(html_, comp.get("fields", []), err, warn, cid)
         comp["fields"] = defs + forms
         json.dump(comp, open(cj, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
@@ -351,7 +487,7 @@ def main(pkg):
                 if isinstance(old.get(n), dict): pl["fields"][n] = old[n]   # the page's own override (recipient, subject, ...)
         json.dump(page, open(pj, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
     for c, (comp, _) in per.items():
-        print(f"{c:10s} {len(comp['fields']):2d} fields: " + ", ".join(d["name"] + ("[]" if d["type"] == "repeater" else f"{{form: {len(d['fields'])}}}" if d["type"] == "form" else "") for d in comp["fields"]))
+        print(f"{c:10s} {len(comp['fields']):2d} fields: " + ", ".join(summary(d) for d in comp["fields"]))
     for w in warn: print("⚠", w)
     if err: print("ERRORS:"); [print(" -", x) for x in err]; sys.exit(1)
     print("OK")

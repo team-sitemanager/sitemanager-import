@@ -1,5 +1,28 @@
 # Changelog
 
+## 2.0.0-beta.8 – 2026-12-04
+Header and footer in the layout (spec change 47, Q53).
+- Header and footer components always have `data-theme` on their root (`light` or `dark`, also a light header): they sit in the layout outside `main`, and without a theme the platform buttons have no colour. `check_package.py` warns.
+- The header JS marks the active menu item by path **and** query (`pathname + search`): in the CMS view all menu links share one path. Snippet in `references/fields-and-markers.md`; `check_package.py` warns for a header script that compares the path only.
+- The import keeps `data-sm-menu` and `data-sm-languages`; CSS may select them. `SKILL.md`, `fields-and-markers.md`, `spec-summary.md`, `checklist.md`.
+
+## 2.0.0-beta.7 – 2026-12-04
+Additions to spec change 45 (decisions of the platform, Q52).
+- An option field in a list has `default`: the value of a new row the client adds in the CMS (the rows of the pages keep their own values). `extract_fields.py` fills it from the first item of that type (heading level `h1` → `h2`) and keeps a value set by hand. `check_package.py`: warning for an option field in a list without `default`, error for a `default` outside `options`.
+- An item is an ordinary element, never a void element (`hr`, `img`, `input` …): every row gets `[:cmsquickedit:]` as its first child, also a block without fields such as `divider`. `check_package.py` and `extract_fields.py`: error for `data-sm-item` on a void element.
+- `references/fields-and-markers.md`, `spec-summary.md`, `checklist.md`, `SKILL.md`.
+
+## 2.0.0-beta.6 – 2026-12-04
+Content as a list of blocks (spec change 45; asked by the platform, Q50).
+- Every content group (a stack of loose elements in one column: eyebrow, heading, text, buttons …; usually `.l-content-container`), also in header and footer, is a repeater with **block types**: `data-sm-item="<type>"` on every item, one element per item. Items of one type share their markup (the first item of each type is its template). In the CMS the client can add, move and remove every element. Logo, menu, language switch and the call to action of the navigation stay fixed blocks; repeaters of equal items, cards, forms and images next to the text stay as they are.
+- New markers: `data-sm-tag="h1|…|h6"` (heading level → option field `<field>_level`, target `tag`) and `data-sm-option="<name>"` + `data-sm-options` (+ `data-sm-option-attr="data-…"`): an option that switches a class or an attribute, also next to a `data-sm-field` (the button type: `button_type` → `data-button-type`). Option fields now always list `options` (and `target` when it is not `class`).
+- Buttons in a content group: a block `buttons` with one item `button` per button (`button_link`, `button_text`, `button_type`); all buttons of one group with the same markup.
+- Naming rule and vocabulary for block types and their fields (`eyebrow`, `heading`, `subheading`, `text`, `buttons`/`button`, `list`/`list_item`, `features`/`feature`, `links`/`link`, `divider`, `image`, `logo`, `contact`, `phone`, `email`, `address`, `social`, `rating`, `price`, `quote`, `badge`; main field = type name, other fields `<type>_<part>`; repeater `content` or `<part>_content`).
+- `extract_fields.py`: nested repeaters (a repeater inside an item becomes a field of its block with its own rows; before, every repeater was written at the top level), `blocks` + `_block`, `data-sm-tag`, `data-sm-option`, labels of block types kept, albums for nested images (`<repeater>.<field>`). Output for existing packages without block types is unchanged.
+- `check_package.py`: per-type template check, mixed typed/untyped items, type names, `data-sm-tag`, `data-sm-option`/`-attr`, button types in the options, rows with `_block` and option values in `default` and placements (also nested), synonyms as type names, content groups and numbered buttons still written as fixed fields, a heading block without a level, a button without its type option, `albums` keys that are no image field, more than one h1 per page counting the levels. Negative test: 15 cases, all reported as expected.
+- `check_migration.py` rule 6 compares the items per block type. `expected_result.py` lists the rows per block type and notes the content lists.
+- `references/fields-and-markers.md#content-as-a-list-of-blocks` (new), `spec-summary.md`, `naming-rule.md`, `checklist.md`, `SKILL.md`.
+
 ## 2.0.0-beta.5 – 2026-12-03
 Forms (spec change 43, with the additions of change 44; the import builds them since 03-12, Q48).
 - A form of the site is a `<form data-sm-form="<name>">` in a block of a component (one per component, not on the root, in a repeater or in an inline element). The import replaces it by the form of the platform (structure of Cody's forms: Form fields with one row per field, Form actions with the Mail action, SM_Form, captcha) without AI and keeps only the classes of the `<form>`: forms are styled through the platform form classes.

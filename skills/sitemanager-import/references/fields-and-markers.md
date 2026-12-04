@@ -34,16 +34,16 @@ The import turns `component.html` into a SiteManager code component: the **root*
 | `richtext` | `data-sm-field` on a **`<div>`** containing blocks (`p`, `ul`, `ol`, `h3`, `h4`, `blockquote`), or a div with `data-sm-type="richtext"` | only on a `div`, never on `p`, `h*`, `span`, `a` or in an attribute; a div with only inline content is a `text` field |
 | `image` | `data-sm-field` on `<img>` | `src` must be a `url` or `file` of a media item; value becomes `media:<id>`; album from `component.json → albums` |
 | `link` | `data-sm-field` on `<a>` (the `href`) | the visible text is a separate `text` field inside it (`<name>_text`); internal path, external URL, `tel:`, `mailto:`. In the HTML an internal link is a path (the preview works); `extract_fields.py` writes it as **`page:<slug>`** (or `page:<slug>#<anchor>`) in `default` and the placements. A document: `media:<id>` (type `file`). **A link to a page is always a field**: the import does not rewrite paths in fixed HTML (logo link in the footer: `logo_link`) |
-| `option` | `data-sm-field` + `data-sm-options="a\|b\|c"` on the element whose **class** switches | value = the option present in the class list |
+| `option` | `data-sm-field` + `data-sm-options="a\|b\|c"` on the element whose **class** switches; or `data-sm-option="<name>"` + `data-sm-options` (+ `data-sm-option-attr="data-…"` for an attribute) on any element, also next to its `data-sm-field` ([Content as a list of blocks](#content-as-a-list-of-blocks)); a heading level: `data-sm-tag="h1\|…\|h6"` → `<field>_level` | value = the option present in the class list, the value of the attribute, or the tag |
 | `color` | `data-sm-field` + `data-sm-color="<value>"` on the element that sets a CSS variable in `style` (`data-sm-color="--red-deep" style="--band: var(--red-deep)"`) | **preferably a token of `stylesheet.json → colors[]`** (`--red-deep` or `var(--red-deep)`): the import links the field to that colour scale (shade 500) or swatch of the Color Palette, so it follows the palette; a `#RRGGBB` value stays a fixed colour. A token that is not in `colors[]` is an error |
 | `video` / `audio` | `data-sm-field` on `<video>` / `<audio>` (`src` or `<source>`) | media item required; video poster = a separate `image` field |
 | `icon` | `data-sm-field` on an inline `<svg>` | the SVG is the value |
 | `album` | `data-sm-field` + `data-sm-album="<album-slug>"` on the container of a gallery/slider the client fills | the first child is the item template |
 | `embed` | `<div data-sm-field="<name>" data-sm-integration="<integration name>"></div>` (empty) | the code comes from `integrations[].code`; never style the widget |
-| `repeater` | `data-sm-repeater="<name>"` on the container, `data-sm-item` on each item | sub-fields per item; optional `data-sm-max="n"`. **Every row gets the markup of the FIRST item**: all items have the same markup (only field values differ), the first item contains every field (an optional field = empty element, hidden with `:empty`), no inline `style` per item (an index via `:nth-child()` in CSS or JS). **The container is a block element** (`div`, `ul`, `ol`, `tbody`, `section`), never inside `p`, `h1–h6`, `span`, `a` … (a repeater gives blocks). A title over several lines = one `text` field with `<br>` |
+| `repeater` | `data-sm-repeater="<name>"` on the container, `data-sm-item` on each item (`data-sm-item="<block type>"` for a content group: [Content as a list of blocks](#content-as-a-list-of-blocks)) | sub-fields per item; optional `data-sm-max="n"`. **Every row gets the markup of the FIRST item**: all items have the same markup (only field values differ), the first item contains every field (an optional field = empty element, hidden with `:empty`), no inline `style` per item (an index via `:nth-child()` in CSS or JS). **The container is a block element** (`div`, `ul`, `ol`, `tbody`, `section`), never inside `p`, `h1–h6`, `span`, `a` … (a repeater gives blocks). A title over several lines = one `text` field with `<br>` |
 | `form` | `<form data-sm-form="<name>">` in a block (see [Forms](#forms)) | one per component, never on the root, in a repeater or in an inline element; written as one field with the fields of the form and its settings; the import replaces the field markup with the platform form |
 
-Field names: `a-z0-9_`, unique per component, English (`title`, `intro`, `image`, `button1_link`, `button1_text`, `hours`, `day`, `time`). The **same field may appear more than once** with the same value (e.g. `cta_link` in the nav and in a sticky bar): it is one field.
+Field names: `a-z0-9_`, unique per component (in a repeater: per level), English (`image`, `heading`, `text`, `button_link`, `button_text`, `hours`, `day`, `time`). The **same field may appear more than once** with the same value (e.g. `cta_link` in the nav and in a sticky bar): it is one field.
 
 **Coloured words** in a `text` or `richtext` value: `<span data-sm-text-color="--red">vandaag</span>` with a token from `stylesheet.json → colors[]` that has `editor`. The import turns it into a text-editor colour the client can change. Do not use a one-off class or inline `style` for this.
 
@@ -51,7 +51,7 @@ Field names: `a-z0-9_`, unique per component, English (`title`, `intro`, `image`
 <h2 data-sm-field="heading">Uw wagen, <span data-sm-text-color="--red">vandaag</span> nog klaar</h2>
 ```
 
-**Buttons** = link + text:
+**Buttons** = link + text, in a content group as a block `buttons` with one item `button` per button ([Content as a list of blocks](#content-as-a-list-of-blocks)). A fixed button outside a content group (the call to action of the navigation):
 
 ```html
 <ul class="c-btn-group"><li class="c-btn-item" data-theme="inherit"><a class="c-btn" data-button-type="primary" data-sm-field="cta_link" href="/contact"><span class="c-btn__label" data-sm-field="cta_text">Maak een afspraak</span></a></li></ul>
@@ -69,6 +69,82 @@ The platform button `.c-btn` (`data-button-type` primary/secondary/text, optiona
 ```
 
 A field inside a repeater item belongs to the item (`hours.day`), not to the component.
+
+## Content as a list of blocks
+
+A **content group** – the stack of loose elements in one column (eyebrow, heading, text, buttons, a short list, a note …), usually the `.l-content-container` – is a **repeater with block types**: each element is a row of its own block type. In the CMS the client can then select, change, add, remove and reorder every element, and Cody can add a block that the design did not have yet. Never write a content group as fixed fields (`title`, `intro`, `button1_link`, `button2_link` …).
+
+```html
+<div class="l-content-container" data-sm-repeater="content">
+  <div class="l-content-item" data-sm-item="eyebrow"><div class="eyebrow field-text" data-sm-field="eyebrow">Onze diensten</div></div>
+  <div class="l-content-item" data-sm-item="heading"><h2 data-sm-field="heading" data-sm-tag="h1|h2|h3|h4|h5|h6">Alles voor uw wagen</h2></div>
+  <div class="l-content-item" data-sm-item="text"><div class="field-text" data-sm-field="text">Van onderhoud tot carrosserie.</div></div>
+  <div class="l-content-item" data-sm-item="divider"><hr class="divider"></div>
+  <div class="l-content-item" data-sm-item="buttons">
+    <ul class="c-btn-group" data-sm-repeater="buttons">
+      <li class="c-btn-item" data-theme="inherit" data-sm-item="button"><a class="c-btn" data-button-type="primary" data-sm-option="button_type" data-sm-options="primary|secondary|text" data-sm-option-attr="data-button-type" data-sm-field="button_link" href="/contact"><span class="c-btn__label" data-sm-field="button_text">Maak een afspraak</span></a></li>
+      <li class="c-btn-item" data-theme="inherit" data-sm-item="button"><a class="c-btn" data-button-type="secondary" data-sm-option="button_type" data-sm-options="primary|secondary|text" data-sm-option-attr="data-button-type" data-sm-field="button_link" href="tel:+3293290301"><span class="c-btn__label" data-sm-field="button_text">Bel ons</span></a></li>
+    </ul>
+  </div>
+</div>
+```
+
+- **Block type** = the value of `data-sm-item` (`a-z`, `0-9`, `_`). Items of the same type share their markup: **the first item of each type is the template of that type** (only field values differ, the first item has every field). With block types every item of the repeater has a type; `data-sm-item` without a value stays one kind of item (older packages).
+- **One element per item**: the item is the wrapper (`.l-content-item` in a `.l-content-container`, `li`, or an own class), the element sits inside it. A row is one CMS unit with at most one inline-editable field. The item is always an **ordinary element, never a void element** (`hr`, `img`, `input` …): the platform puts `[:cmsquickedit:]` as the first child of every row – also of a block without fields such as a `divider` (`<div class="l-content-item" data-sm-item="divider"><hr class="divider"></div>`) – so the client can select, move and remove it.
+- **Buttons** = a block `buttons` that holds a repeater `buttons` with one item `button` per button – also for a single button, so the client can add a second one. The look is an option of the button, not a block type: `data-sm-option="button_type"` with the button types of the platform (and own variants from `base.css`) on the `a.c-btn`. All buttons of one repeater have the same markup (also the icon: `data-icon-position` + `.c-btn__icon` on every button or on none).
+- **Heading level** = `data-sm-tag` on the heading with its field: `data-sm-tag="h1|h2|h3|h4|h5|h6"` (all six; h2–h6 when the design clearly allows no h1, e.g. in a footer or a section below the hero). The current tag is the value; `extract_fields.py` writes the option field `<field>_level` (`heading_level`). The look of a level comes from the global stylesheet; component CSS that styles `h1` keeps working while the client keeps that level. One `h1` per page stays the rule for the content (`check_package.py` counts the levels per page).
+- **Options on any element** (spec change 45): `data-sm-option="<name>"` + `data-sm-options="a|b|c"` switches the **class** of that element (the option present in the class list is the value), with `data-sm-option-attr="data-…"` (or `aria-…`) it switches that **attribute** (its value is the value). It may sit on an element that also has a `data-sm-field` (the button link). The older `data-sm-field` + `data-sm-options` (class) stays valid.
+- **Lists in a block**: a block whose content is a list holds its own repeater (`list` → items `list_item`, `links` → items `link`, `features` → items `feature`). Max. 3 nested levels (component → content → list).
+- **When**: every content group with text and/or buttons – in content components (hero, intro, text + image, CTA, contact column …) **and in header and footer** (top bar with contact links, footer columns, legal line). **Not** for a fixed structure where the order is the design: repeaters of equal items (cards, reviews, opening hours, steps), the fields inside a card, a form, the logo, the menu, the language switch and the call to action of the navigation (fixed blocks of the header), images and backgrounds next to the text (their own block), and elements that component JS or an effect relies on (a word-by-word statement, a scroll scene).
+- **CSS and JS** work for any number and order of rows: style the item by its class and the element inside it; no `:nth-child()` that assumes a fixed order, no `+`/`~` between rows, no JS that expects a certain row. No `id` on a heading in a row that the root references (`aria-labelledby`): ids in a row are made unique per row.
+
+### Naming rule for block types and their fields
+
+The same kind of element has the **same name in every component** (Cody and the client recognise it): English, short, singular, named after **what the element is**, not after its text or place. Use these names; a new name only for a new kind of element, in the same style:
+
+| Block type | Element | Fields |
+|---|---|---|
+| `eyebrow` | short label above a heading | `eyebrow` |
+| `heading` | title (h1–h6) | `heading`, `heading_level` (from `data-sm-tag`) |
+| `subheading` | subtitle | `subheading` (+ `subheading_level`) |
+| `text` | paragraph(s) | `text` (text or rich text) |
+| `buttons` → `button` | button group → one button | `buttons` (repeater); `button_link`, `button_text`, `button_type` |
+| `list` → `list_item` | bullet list | `list` (repeater); `list_item` |
+| `features` → `feature` | list of title + text | `features` (repeater); `feature_title`, `feature_text` |
+| `links` → `link` | list of plain links | `links` (repeater); `link`, `link_text` |
+| `divider` | line | – (a block without fields) |
+| `image` / `icon` / `logo` | image, icon, logo in the flow | `image` / `icon` / `logo` (+ `logo_link`) |
+| `contact` | address, phone, e-mail as one card | `address`, `phone_link`, `phone_text`, `email_link`, `email_text` |
+| `phone` / `email` / `address` | one contact link | `<type>_link`, `<type>_text` (`address` alone: `address`) |
+| `social` | social links | `social_link`, `social_text`, or a repeater `social` with an item per network |
+| `rating`, `price`, `quote`, `badge` | score, price, quote, badge | `<type>` + `<type>_<part>` (`price_unit`, `quote_author`, `rating_label`) |
+
+- **Fields**: the main field has the name of the block type; other fields `<type>_<part>`; a link + its visible text `<type>_link` + `<type>_text` (for the type `link`: `link` + `link_text`). Field names are unique within one repeater level.
+- **Repeater**: `content` for the only content group of a component, otherwise `<part>_content` (`head_content`, `brand_content`, `legal_content`).
+- **Variant of the same element** (a large intro next to normal text): an option (`data-sm-option="text_size" data-sm-options="is-lead|is-body"`) rather than a new type; a new type only for another kind of element.
+- `check_package.py` warns for a common synonym (`title`, `intro`, `cta`, `kicker`, `separator` …).
+
+`component.json` (written by `extract_fields.py`; labels per block and field are kept on a new run):
+
+```json
+{ "name": "content", "type": "repeater", "label": "Inhoud",
+  "blocks": [
+    { "name": "heading", "label": "Titel", "fields": [ { "name": "heading", "type": "text" },
+        { "name": "heading_level", "type": "option", "options": ["h1", "h2", "h3", "h4", "h5", "h6"], "target": "tag", "default": "h2" } ] },
+    { "name": "text", "label": "Tekst", "fields": [ { "name": "text", "type": "text" } ] },
+    { "name": "buttons", "label": "Knoppen", "fields": [ { "name": "buttons", "type": "repeater", "blocks": [
+        { "name": "button", "label": "Knop", "fields": [ { "name": "button_link", "type": "link" },
+            { "name": "button_type", "type": "option", "options": ["primary", "secondary", "text"], "target": "attr:data-button-type", "default": "primary" },
+            { "name": "button_text", "type": "text" } ] } ] } ] } ],
+  "default": [
+    { "_block": "heading", "heading": "Alles voor uw wagen", "heading_level": "h2" },
+    { "_block": "text", "text": "Van onderhoud tot carrosserie." },
+    { "_block": "buttons", "buttons": [ { "_block": "button", "button_link": "page:contact", "button_type": "primary", "button_text": "Maak een afspraak" } ] } ] }
+```
+
+**Default of an option for a new row**: an option field in a list has `default` = the value a row gets when the client adds it in the CMS (the rows of the pages keep the value the package sets per row). `extract_fields.py` fills it from the first item of that type and turns a heading level `h1` into `h2` (a new heading in a list is rarely the page title); change it in `component.json` where needed – `h1` only where a new heading really is the page title – and the next run keeps it. Without `default` the import takes the value of the template.
+
+A repeater has `fields` (one kind of item) or `blocks` (block types); every row of a repeater with `blocks` has `_block`. An option field has `options` and `target` (`class` when absent, `tag`, `attr:<attribute>`). The rows of a placement (`pages/<slug>.json → fields`) have the same form. An album for an image in a row: `albums["<repeater>.<field>"]` (block types are not part of the key).
 
 ## Forms
 
@@ -145,7 +221,19 @@ These are platform elements, not fields:
   - page: `<li><a class="c-nav__item" href="{link}" data-title="{name}" target="{target}">{name}</a></li>`
   - main page with a submenu: `<li><a class="c-nav__item" href="{link}" target="{target}" data-title="{name}">{name}<i class="fa-regular fa-chevron-down" data-media="desktop" aria-hidden="true"></i></a><div class="c-nav__sub"><ul>`; a menu label without a page: the same with `href="#"`
   - subpage: `<li><a class="c-nav__item" href="{link}" target="{target}">{name}</a></li>`; end of a submenu: `</ul></div></li>`
-  - Style `.c-nav__item` and `.c-nav__sub` (not `li > ul`); hide or style the chevron `<i>`. There is no active class: the header JS sets `aria-current="page"` on the link of the current path, and prevents the click on a label (`href="#"`). A footer `data-sm-menu` gets the same markup.
+  - Style `.c-nav__item` and `.c-nav__sub` (not `li > ul`); hide or style the chevron `<i>`. There is no active class: the header JS sets `aria-current="page"` on the link of the current page, and prevents the click on a label (`href="#"`). Compare **path and query** (`pathname + search`): in the CMS view every menu link has the same path (`…/index.php?page=vcmspage.php&pagid=N`), so comparing the path alone marks every item as active:
+
+```js
+  const norm = p => p.replace(/\/+$/, '') || '/';
+  const here = norm(location.pathname) + location.search;
+  root.querySelectorAll('.c-nav__item').forEach(a => {
+    const h = a.getAttribute('href') || '';
+    if (h === '#') { a.addEventListener('click', e => e.preventDefault()); return; }
+    const u = new URL(h, location.href);
+    if (u.origin === location.origin && !u.hash && norm(u.pathname) + u.search === here) a.setAttribute('aria-current', 'page');
+  });
+  ```
+ A footer `data-sm-menu` gets the same markup.
   - A **mega menu** is not `[:swmenu:]` but ordinary fields in the header (a repeater with link and text fields, internal links as `page:<slug>`).
 - `<ul data-sm-languages>` → `[:swlangmenu:]`.
 - Never put fields inside these elements.
@@ -161,12 +249,13 @@ with `{ "label": "Over ons", "anchor": "over-ons" }` in `menu[]`. The platform r
 ## Header: skip link, layer, hero
 
 ```html
-<header data-sm-comp="header" data-sm-layer="top">
+<header data-sm-comp="header" data-theme="light" data-sm-layer="top">
   <div data-sm-block="bar" class="bar"><div class="l-container bar__in">
     <a class="skip" href="#main" data-sm-skip-link>Naar de inhoud</a> …
 ```
 
 - **Skip link**: `data-sm-skip-link`. The header is a layout component with the same HTML on every page, so it cannot point to an id per page: the header JS moves the focus to the first content component (the first `[data-sm-comp]` that is not a header or footer component; `#main` keeps working in the preview).
+- **`data-theme` on the root of every header and footer component**, also a light one (`data-theme="light"`): they sit in the layout, outside `main#sw_content`, so without a theme the buttons of the global stylesheet have no colour (an empty button with only its border). check_package warns.
 - `data-sm-layer="top"` on the root of a fixed/sticky header (the CMS view keeps it on top). A header that lies fixed over the hero (`over_hero: true`): the root is `position: relative` with a `z-index`, the fixed bar is a child; no `transform`/`filter` on an ancestor of the fixed bar.
 - The hero component has **`data-sm-hero`** on its root. Pages without a hero (placeholders, later pages) need a solid header: put the page-wide rule in `base.css`, e.g. `body:not(:has([data-sm-hero])) [data-sm-comp="header"]{position:sticky;top:0}` + a background on the bar (not with `+`/`~`; there is no page class on `body`).
 
@@ -177,7 +266,7 @@ Ids **inside** a component may stay (`<nav id="menu">` with `aria-controls="menu
 ## The platform around the component
 
 - **Name**: `component.json → name` is the name in the CMS component list: short (≤ ±30 characters, e.g. "Header", "Diensten", "Google-reviews"); the explanation goes in `description`.
-- **Theme**: the platform stylesheet colours headings, text and buttons per theme (`@scope ([data-theme="light"])` / `[data-theme="dark"]`) and the page is light, so a heading on a dark band becomes dark ink. **Every element with a dark or coloured background and light text (section, band or card) gets `data-theme="dark"`**; a light surface with text inside a dark one gets `data-theme="light"` (e.g. a paper note on a dark hero). On the root when the whole component is dark. A site that is dark everywhere also sets `sm-package.json → site.theme: "dark"` (the colour mode of the site in version 1), but keeps `data-theme` on its components (version 0, mixed pages).
+- **Theme**: the platform stylesheet colours headings, text and buttons per theme (`@scope ([data-theme="light"])` / `[data-theme="dark"]`) and the page is light, so a heading on a dark band becomes dark ink. **Every element with a dark or coloured background and light text (section, band or card) gets `data-theme="dark"`**; a light surface with text inside a dark one gets `data-theme="light"` (e.g. a paper note on a dark hero). On the root when the whole component is dark. Header and footer always carry `data-theme` on their root (they are outside `main`). A site that is dark everywhere also sets `sm-package.json → site.theme: "dark"` (the colour mode of the site in version 1), but keeps `data-theme` on its components (version 0, mixed pages).
 
 ```html
 <section data-sm-comp="reviews" data-theme="dark">…<span class="reviews__badge" data-theme="light">Google-reviews</span>…</section>

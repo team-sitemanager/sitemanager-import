@@ -5,8 +5,8 @@ SiteManager is an English-language platform and this skill is used by agencies i
 **English** – everything the platform or the scripts read:
 - file and folder names of the package: `sm-package.json`, `stylesheet.json` (never a translated name), `media.json`, `base.css`, `base.js`, `pages/`, `components/`, `effects/`, `media/`, `logos/`, `video/`, `preview/`, `design-log.md`, `report.md`
 - JSON keys and fixed values: `fields`, `default`, `type: "text"`, `status: "built"`, `origin: "generated"`, `level: "standard"`, `mode: "move-and-improve"`
-- `data-*` markers: `data-sm-comp`, `data-sm-block`, `data-sm-field`, `data-sm-repeater`, `data-sm-item`, `data-sm-integration`, `data-sm-options`, `data-sm-color`, `data-sm-album`, `data-sm-logo`, `data-sm-menu`, `data-sm-languages`, `data-sm-anchor`, `data-sm-effect`, `data-fx-*`, `data-origin`
-- slugs of components, blocks, fields, effects and albums (`hero`, `opening_hours`, `condensation`, `home-services`)
+- `data-*` markers: `data-sm-comp`, `data-sm-block`, `data-sm-field`, `data-sm-repeater`, `data-sm-item`, `data-sm-integration`, `data-sm-options`, `data-sm-option`, `data-sm-option-attr`, `data-sm-tag`, `data-sm-color`, `data-sm-album`, `data-sm-logo`, `data-sm-menu`, `data-sm-languages`, `data-sm-anchor`, `data-sm-effect`, `data-fx-*`, `data-origin`
+- slugs of components, blocks, block types (`data-sm-item="heading"`), fields, effects and albums (`hero`, `opening_hours`, `condensation`, `home-services`); block types and their fields follow one vocabulary in every component (`fields-and-markers.md#naming-rule-for-block-types-and-their-fields`)
 - script names
 
 **The client's primary language** – the content:

@@ -7,6 +7,7 @@ Use this when Python/`node` are not available (e.g. Claude Design). It mirrors `
 For every component, write `fields` in `component.json` from the HTML:
 - one entry per `data-sm-field` outside repeaters: `{ "name", "type", "default" }` (types and how to recognise them: `fields-and-markers.md`); images get `"album"` from `albums` and `default` `"media:<id>"`;
 - one entry per `data-sm-repeater`: `{ "name", "type": "repeater", "fields": [ {name, type} … ], "default": [ {…}, … ] }` with one row per `data-sm-item`;
+- a repeater whose items have a block type (`data-sm-item="heading"`) gets `"blocks": [ {name, fields: [...]} … ]` instead of `fields` (one block per type, fields taken from the first item of that type) and every row gets `"_block"`; a repeater inside an item is a field of that block with its own rows; `data-sm-tag` adds the option field `<field>_level` (`options` = the listed tags, `target: "tag"`, value = the tag); `data-sm-option` adds an option field (`options`, `target: "attr:<attribute>"` or `"class"`, value = the attribute value or the class present);
 - one entry per `data-sm-form`: `{ "name", "type": "form", "fields": [ {type, label, required, width, placeholder, autocomplete, options, layout} … ], "recipient", "subject", "submit", "success", "error" }` (no `default`; see `spec-summary.md#forms`);
 - a field that appears twice is listed once;
 - for every placement in `pages/*.json` (content components only), `fields` = the same values (`name → default`); header/footer layout components are not placed (their content is `default`).
@@ -58,6 +59,11 @@ Components
 - [ ] every `:hover`/`:focus-visible` of a link (not a `.c-btn`) sets `color` and `text-decoration`; no Bootstrap 4 class names (`btn`, `card`, `lead`, `row`, `container`, `badge`, `nav`, `col-*`, …)
 - [ ] `base.js` starts after `DOMContentLoaded` and follows later `.reveal` elements (`MutationObserver` on `document.body`); `base.css` has no sums of different units outside `calc()`
 - [ ] every repeater item has the markup of the first item (same tags/classes/fields, only values differ; the first item has every field, optional ones empty + `:empty`); no inline `style` per item (index via `:nth-child()`)
+- [ ] content groups (`.l-content-container` and every other stack of loose elements, also in header and footer) are repeaters with block types: one element per item, every item typed, items of one type with the same markup; buttons as a block `buttons` with an item `button` per button and the option `button_type`; headings with `data-sm-tag` (h1–h6, or h2–h6); no numbered button fields (`button1_link`); logo, menu, language switch and the navigation's call to action stay fixed
+- [ ] header and footer components have `data-theme` on their root (`light` or `dark`, also for a light header); the header JS marks the active menu item by path **and** query (`pathname + search`)
+- [ ] every item with `data-sm-item` is an ordinary element (div, li …), never `hr`/`img`/`input`; every option field in a list has a `default` within its `options` (the value of a new row: `h2` for a heading unless a new heading really is the page title, the usual button type)
+- [ ] block types and their fields follow the vocabulary (`eyebrow`, `heading`, `text`, `buttons`/`button`, `list`/`list_item`, `links`/`link`, `divider`, `contact` …; main field = type name, others `<type>_<part>`); repeater `content` or `<part>_content`
+- [ ] CSS and JS work for any number and order of rows (no `:nth-child()` on rows of a content list, no `+`/`~` between rows, no `aria-labelledby` from the root to a heading in a row); at most one h1 per page, counting the heading levels of the rows
 - [ ] a component that sets its own text colour without `data-theme` also colours its headings (`:is(h2,h3){color:inherit}`)
 - [ ] component JS and recipes do not assume the DOM is ready (the import wraps them; outside the import: start after `DOMContentLoaded`)
 - [ ] repeaters only on block elements (div, ul, ol, tbody, section), never inside p/h1–h6/span/a; text fields not on a `<p>` (a `div` with a class)
@@ -76,7 +82,7 @@ Components
 Pages
 - [ ] `sm-package.json → layout`: `header` and `footer` each list ≥ 1 existing component id with that `type`; no id in both; every `header`/`footer` component is in `layout`
 - [ ] pages contain only `content` components (no header/footer, no `sitewide`); every component exists and its `type` matches
-- [ ] every field of a placement exists in the component; repeater values are lists with known sub-fields and within `max`; image values are `media:<id>`
+- [ ] every field of a placement exists in the component; repeater values are lists with known sub-fields and within `max` (with block types: every row has a known `_block` and only the fields of that block); option values are one of `options`; image values are `media:<id>`
 
 JavaScript
 - [ ] every `.js` (outside preview/) parses and is wrapped in an IIFE: `(() => { … })();` – no globals

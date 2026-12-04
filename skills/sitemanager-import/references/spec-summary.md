@@ -8,6 +8,7 @@ The full spec is maintained by SiteManager; this summary covers everything a pac
 - [sm-package.json](#sm-packagejson)
 - [pages/<slug>.json](#pagesslugjson)
 - [components/<id>/](#componentsid)
+- [Content as a list of blocks](#content-as-a-list-of-blocks)
 - [Forms](#forms)
 - [media.json](#mediajson)
 - [stylesheet.json](#stylesheetjson)
@@ -118,7 +119,7 @@ Required keys: `spec`, `platform_classes` (version of the platform classes contr
 
 - Order = order on the page; **only `content` components**. `type` must match the component's type.
 - Header and footer are not on the page: see `layout` below.
-- `fields` of a placement = the content of that placement (written by `extract_fields.py` from the HTML). A missing field falls back to `default`. Image values are `media:<id>`. Repeater values are lists of objects.
+- `fields` of a placement = the content of that placement (written by `extract_fields.py` from the HTML). A missing field falls back to `default`. Image values are `media:<id>`. Repeater values are lists of objects (with block types every object has `_block`).
 - `meta` here may repeat `pages[].meta` and wins for built pages (keep title/description equal); it adds `theme_color` and `favicon`.
 
 ## components/<id>/
@@ -167,12 +168,24 @@ Building Instructions:
 - `check_package.py`: warning when a content component has none; error for a wrong format (sections, order, lines outside bullets, markdown), more than 320 words, the client name/domain/slug, or implementation details; warning for a bullet count outside the ranges, a word from the client name, non-ASCII characters, text that does not look English, or a mention of the migration/current content.
 
 - `id` = folder name (a-z0-9-). `files` may only contain `html`, `css`, `js`; each file ≤ 60 000 bytes.
-- `fields` is written by `extract_fields.py` (one source of truth: the HTML). `albums` maps an image field (or `repeater.field`) to an album slug. Internal link values become `page:<slug>[#anchor]`.
+- `fields` is written by `extract_fields.py` (one source of truth: the HTML). `albums` maps an image field (or `repeater.field`, nested `repeater.repeater.field`; block types are not part of the key) to an album slug. Internal link values become `page:<slug>[#anchor]`.
 - Optional for the CMS form: per field `label` (string, primary language, ≤ 100), `help` (≤ 300, not on a repeater); per repeater `row_label` (`"Dienst"` or `"{title}"`); per component `block_labels` (`{"<block>": "Label"}`).
 - Platform rules: no `id` on the root (anchor = `data-sm-anchor`), CSS/JS never on an id; menu in the markup of `[:swmenu:]` (`a.c-nav__item`, `div.c-nav__sub > ul`), active page by JS, no `menu_template`; skip link `data-sm-skip-link` (focus by the header JS); hero root `data-sm-hero`, fixed header root `data-sm-layer="top"`, pages without a hero via `body:not(:has([data-sm-hero]))` in base.css; repeaters only in block elements; text fields not on `<p>`. Details: `fields-and-markers.md`.
 - `over_hero: true` only on a header that lies fixed/transparent over the first section (CSS of the package; there is no fallback any more).
 - `effect` (premium only): see `effect-contract.md`.
 - `integrations`: names of `sm-package.json → integrations` whose embed field is in this component.
+
+### Content as a list of blocks
+
+Spec change 45. Every content group (the stack of loose elements in one column: eyebrow, heading, text, buttons …; usually `.l-content-container`), also in header and footer, is a **repeater with block types**: `data-sm-repeater="content"` on the container, `data-sm-item="<block type>"` on each item. Items of one type share their markup (the first item of each type is the template); every item has a type.
+- `component.json`: the repeater has `blocks: [{name, label?, fields: [...]}]` instead of `fields`; every row (in `default` and in the placements) has `_block`. A block may hold its own repeater (`buttons` → `button`, `list` → `list_item`, `links` → `link`).
+- Buttons: a block `buttons` with one item `button` per button; the button type is an option on the `a.c-btn`: `data-sm-option="button_type" data-sm-options="primary|secondary|text" data-sm-option-attr="data-button-type"` → `{"name": "button_type", "type": "option", "options": [...], "target": "attr:data-button-type"}`.
+- Heading level: `data-sm-tag="h1|h2|h3|h4|h5|h6"` on the heading (h2–h6 where the design allows no h1) → `{"name": "heading_level", "type": "option", "options": [...], "target": "tag"}`, value = the current tag. One h1 per page stays a content rule (`check_package.py` counts the levels).
+- Header and footer components carry `data-theme` on their root (spec change 47); the header JS compares `pathname + search` for `aria-current`. The import keeps `data-sm-menu` / `data-sm-languages`, so CSS may select them.
+- Option fields always list `options`; `target` = `class` (default), `tag` or `attr:<data-…|aria-…>`. In a list an option field has `default` = the value of a new row the client adds (Q52; `extract_fields.py` fills it from the first item, `h1` → `h2`; kept when changed by hand); the rows of the pages keep their own values. An item is an ordinary element, never a void element (`hr`, `img`, `input`): every row gets `[:cmsquickedit:]` as its first child. `data-sm-option` may sit next to a `data-sm-field` on the same element.
+- Block types and fields follow one vocabulary (`fields-and-markers.md#naming-rule-for-block-types-and-their-fields`): `eyebrow`, `heading`, `subheading`, `text`, `buttons`/`button`, `list`/`list_item`, `features`/`feature`, `links`/`link`, `divider`, `image`, `icon`, `logo`, `contact`, `phone`, `email`, `address`, `social`, `rating`, `price`, `quote`, `badge`; main field = the type name, other fields `<type>_<part>`.
+- Fixed (no list): repeaters of equal items (cards, reviews, hours), the fields inside a card, a form, logo / menu / language switch / the call to action of the navigation, images next to the text, elements that JS or an effect relies on.
+- `check_package.py`: errors for mixed typed and untyped items, an item that differs from the first of its type, an invalid type name, `data-sm-tag` outside h1–h6 or without its own tag, an option without `data-sm-options`, `data-sm-option-attr` that is not `data-*`/`aria-*`, a button type that is no platform type and not in `base.css`, a row with an unknown `_block` or an option value outside its options, a `default` outside `options`, `data-sm-item` on a void element; warnings for a content group still written as fixed fields (`.l-content-container` with fixed items, numbered button fields), an option field in a list without `default`, a heading block without `data-sm-tag`, a button without its type option, fixed buttons in a block, a common synonym as type name (`title` → `heading`), an `albums` key that is no image field, more than one h1 per page.
 
 ### Forms
 

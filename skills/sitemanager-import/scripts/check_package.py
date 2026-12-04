@@ -14,7 +14,11 @@ header/footer only as layout components in sm-package.json → layout, colour sc
 platform classes (spec change 39; contract of sm-package.json → platform_classes in references/platform-classes/): platform containers,
 buttons .c-btn with data-button-type, no own container or button class, stylesheet.json buttons[] with type/dark,
 forms (spec change 43/44): <form data-sm-form> once per component, in a block, the field of type form (types, labels, options,
-exactly one email, recipient, texts per language, redirect), no action, no own submit JS, no external form in an iframe.
+exactly one email, recipient, texts per language, redirect), no action, no own submit JS, no external form in an iframe,
+content as a list of blocks (spec change 45): block types per repeater (the first item of each type is the template, every row has a
+known _block), data-sm-tag (heading level), data-sm-option (class or data-/aria- attribute), button types, the naming rule (synonyms),
+content groups and numbered buttons still written as fixed fields, albums keys, one h1 per page counting the heading levels,
+header/footer with data-theme on the root and a header JS that compares path + query for aria-current (spec change 47).
 Output: ✓ passed checks, ⚠ warnings, ✗ errors. Exit code 1 if there are errors."""
 import json, os, sys, re, subprocess, glob, shutil
 from bs4 import BeautifulSoup
@@ -33,6 +37,9 @@ except ImportError: Image = None
 FIELD_TYPES = {"text", "richtext", "embed", "image", "link", "option", "color", "video", "audio", "icon", "album", "repeater", "form"}
 LEGACY = ("data-sm-veld", "data-sm-blok", "data-sm-integratie", "data-sm-keuze", "data-sm-kleur", "data-bron")
 MAX_BYTES = 60000
+TAG_LEVELS = ("h1", "h2", "h3", "h4", "h5", "h6")
+VOID_EL = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"}
+BASE_CSS = [""]   # base.css of the package (own button variants)
 INLINE = {"p", "h1", "h2", "h3", "h4", "h5", "h6", "span", "a", "em", "strong", "small", "b", "i", "label", "button", "q", "cite", "time", "abbr", "sup", "sub"}
 
 def split_sel(group):
@@ -256,34 +263,141 @@ def hover_checks(where, css, html_all, W):
             miss = [k for k in ("color", "text-decoration") if k not in allp and not (k == "text-decoration" and "text-decoration-line" in allp)]
             if miss: W.append(f"{where}: {sel} sets no {' and no '.join(miss)} – normalize.css (a:hover underline) or Bootstrap in the CMS view win")
 
+def nearest_repeater(el):
+    p = el.parent
+    while p is not None and not p.has_attr("data-sm-repeater"): p = p.parent
+    return p
+
+def items_of(rep):
+    """The items of a repeater: data-sm-item elements whose nearest repeater container is rep (not those of a nested repeater)."""
+    return [it for it in rep.find_all(attrs={"data-sm-item": True}) if nearest_repeater(it) is rep]
+
 def item_signature(it):
-    """Markup of a repeater item without the values: tags, classes, field names, attribute names."""
+    """Markup of a repeater item without the values: tags, classes, field names, attribute names. The class or attribute an option
+    switches and the tag of a heading with data-sm-tag are values too; a nested repeater counts once (its rows are content)."""
     sig = []
-    def walk(el):
-        sig.append((el.name, " ".join(sorted(el.get("class", []))), el.get("data-sm-field"), el.get("data-sm-repeater"),
-                    tuple(sorted(a for a in el.attrs if a not in ("class", "data-sm-field", "data-sm-repeater")))))
-        if el.has_attr("data-sm-field"): return          # the content of a field is its value
+    def walk(el, top=False):
+        cls = el.get("class", [])
+        if el.has_attr("data-sm-options") and not el.has_attr("data-sm-option-attr"):
+            opts = set(el["data-sm-options"].split("|")); cls = [x for x in cls if x not in opts]
+        sig.append(("h*" if el.has_attr("data-sm-tag") else el.name, " ".join(sorted(cls)), el.get("data-sm-field"), el.get("data-sm-repeater"),
+                    el.get("data-sm-option"), tuple(sorted(a for a in el.attrs if a not in ("class", "data-sm-field", "data-sm-repeater", "data-sm-option")))))
+        if el.has_attr("data-sm-field") or (el.has_attr("data-sm-repeater") and not top): return   # the content of a field / the rows of a nested repeater
         for k in el.find_all(True, recursive=False): walk(k)
-    walk(it)
+    walk(it, True)
     return sig
 
 def repeater_rules(c, h):
-    """every row of a repeater gets the markup of the FIRST item in the platform."""
+    """every row of a repeater gets the markup of the FIRST item in the platform; with block types (spec change 45) the first item of each type."""
     F = []; cid = c["id"]
     for rep_ in BeautifulSoup(h, "html.parser").find_all(attrs={"data-sm-repeater": True}):
-        its = rep_.find_all(attrs={"data-sm-item": True}, recursive=False) or rep_.find_all(attrs={"data-sm-item": True})
+        n = rep_["data-sm-repeater"]; its = items_of(rep_)
         for it in its:
-            if it.has_attr("style") or any(x.has_attr("style") and not x.find_parent(attrs={"data-sm-field": True}) for x in it.find_all(True)):
-                F.append(f"component {cid}: repeater '{rep_['data-sm-repeater']}': inline style in an item – every row gets the markup of the first item; use :nth-child() in CSS/JS for an index"); break
-        if len(its) < 2: continue
-        first = item_signature(its[0]); f0 = {x[2] for x in first if x[2]}
-        for i, it in enumerate(its[1:], 2):
-            sg = item_signature(it)
-            if sg != first:
-                extra = sorted({x[2] for x in sg if x[2]} - f0)
-                F.append(f"component {cid}: repeater '{rep_['data-sm-repeater']}': item {i} has other markup than item 1" + (f" (fields {', '.join(extra)} not in item 1)" if extra else "") + " – all items the same markup, item 1 with every field (an optional field empty, hidden with :empty)")
-                break
+            if it.has_attr("style") or any(x.has_attr("style") and not x.find_parent(attrs={"data-sm-field": True}) and nearest_repeater(x) is rep_ for x in it.find_all(True)):
+                F.append(f"component {cid}: repeater '{n}': inline style in an item – every row gets the markup of the first item; use :nth-child() in CSS/JS for an index"); break
+        types = [(it.get("data-sm-item") or "").strip() for it in its]
+        if any(types) and not all(types): F.append(f"component {cid}: repeater '{n}': some items have a block type (data-sm-item=\"…\") and some not – with block types every item has one")
+        for t in sorted({x for x in types if x}):
+            if not re.fullmatch(r"[a-z][a-z0-9_]*", t): F.append(f"component {cid}: repeater '{n}': block type '{t}' (a-z, 0-9, _; English, see the naming rule)")
+        groups = {}
+        for it, t in zip(its, types): groups.setdefault(t, []).append(it)
+        for t, g in groups.items():
+            if len(g) < 2: continue
+            first = item_signature(g[0]); f0 = {x[2] for x in first if x[2]}
+            for i, it in enumerate(g[1:], 2):
+                sg = item_signature(it)
+                if sg != first:
+                    extra = sorted({x[2] for x in sg if x[2]} - f0)
+                    what = f"item {i} of type '{t}' has other markup than the first item of that type" if t else f"item {i} has other markup than item 1"
+                    F.append(f"component {cid}: repeater '{n}': {what}" + (f" (fields {', '.join(extra)} not in the first)" if extra else "") + " – same markup per type, the first item with every field (an optional field empty, hidden with :empty)")
+                    break
     return F
+
+BLOCK_SYNONYMS = {"title": "heading", "headline": "heading", "kop": "heading", "paragraph": "text", "intro": "text", "body": "text", "copy": "text",
+                  "richtext": "text", "lead": "text", "cta": "buttons", "ctas": "buttons", "actions": "buttons", "button_group": "buttons",
+                  "btn_group": "buttons", "btn": "button", "cta_button": "button", "kicker": "eyebrow", "overline": "eyebrow", "pretitle": "eyebrow",
+                  "subtitle": "subheading", "separator": "divider", "hr": "divider", "line": "divider", "rule": "divider", "photo": "image",
+                  "img": "image", "picture": "image", "bullets": "list", "checklist": "list", "items": "list"}
+OPT_ATTR = re.compile(r"(data|aria)-[a-z0-9-]+")
+
+def content_list_rules(c, h, F, W):
+    """Content as a list of loose blocks (spec change 45): data-sm-tag (heading level), data-sm-option (an option that switches a class or an
+    attribute), block types and their names, content groups still written as fixed fields."""
+    cid = c["id"]; soup = BeautifulSoup(h, "html.parser"); r = soup.find(True)
+    if r is None: return
+    for el in r.find_all(attrs={"data-sm-tag": True}):
+        opts = [o for o in el["data-sm-tag"].split("|") if o]
+        if not el.has_attr("data-sm-field"): F.append(f"component {cid}: data-sm-tag on <{el.name}> without data-sm-field (the level belongs to a heading field)"); continue
+        if el.name not in TAG_LEVELS or not opts or any(o not in TAG_LEVELS for o in opts): F.append(f"component {cid}: field '{el['data-sm-field']}': data-sm-tag only on h1–h6 with the values h1–h6 (got <{el.name}> \"{el['data-sm-tag']}\")")
+        elif el.name not in opts: F.append(f"component {cid}: field '{el['data-sm-field']}': data-sm-tag does not contain its own tag {el.name}")
+    for el in r.find_all(attrs={"data-sm-option": True}):
+        n = el["data-sm-option"]; opts = [o for o in el.get("data-sm-options", "").split("|") if o]; attr = el.get("data-sm-option-attr")
+        if not re.fullmatch(r"[a-z0-9_]+", n): F.append(f"component {cid}: option name '{n}' (a-z0-9_)")
+        if not opts: F.append(f"component {cid}: option '{n}' without data-sm-options"); continue
+        if attr is not None and not OPT_ATTR.fullmatch(attr): F.append(f"component {cid}: option '{n}': data-sm-option-attr=\"{attr}\" – only a data-* or aria-* attribute (a class: leave data-sm-option-attr out)")
+        cur = el.get(attr, "") if attr else next((o for o in opts if o in el.get("class", [])), None)
+        if cur not in opts: F.append(f"component {cid}: option '{n}': the current {'value of ' + attr if attr else 'class'} is not one of {'|'.join(opts)}")
+        if "c-btn" in el.get("class", []) and attr == "data-button-type":
+            for o in opts:
+                if o not in (BTN_DESIGN + BTN_GROUP) and not re.search(r'\[data-button-type=["\']?' + re.escape(o), BASE_CSS[0]): F.append(f"component {cid}: option '{n}': button type '{o}' is not a platform type and not in base.css")
+    for el in r.find_all(attrs={"data-sm-options": True}):
+        if not el.has_attr("data-sm-field") and not el.has_attr("data-sm-option"): F.append(f"component {cid}: data-sm-options without data-sm-field or data-sm-option")
+    for el in r.find_all(attrs={"data-sm-option-attr": True}):
+        if not el.has_attr("data-sm-option"): F.append(f"component {cid}: data-sm-option-attr without data-sm-option")
+    for it in r.find_all(attrs={"data-sm-item": True}):
+        if it.name in VOID_EL: F.append(f"component {cid}: data-sm-item on a void element <{it.name}> – an item is an ordinary element (div, li …) with the element inside it; every row gets [:cmsquickedit:] as its first child (Q52)")
+    for rep in r.find_all(attrs={"data-sm-repeater": True}):
+        its = items_of(rep); n = rep["data-sm-repeater"]
+        typed = [it for it in its if (it.get("data-sm-item") or "").strip()]
+        for t in sorted({it["data-sm-item"].strip() for it in typed}):
+            if t in BLOCK_SYNONYMS: W.append(f"component {cid}: repeater '{n}': block type '{t}' – use the common name '{BLOCK_SYNONYMS[t]}' (naming rule, spec change 45: the same name for the same kind of element in every component)")
+        warned = set()
+        for it in typed:
+            t = it["data-sm-item"].strip()
+            mine = [x for x in it.find_all(True) if nearest_repeater(x) is rep] + [it]
+            for x in mine:
+                if t in ("heading", "subheading") and t not in warned and re.fullmatch(r"h[1-6]", x.name or "") and x.has_attr("data-sm-field") and not x.has_attr("data-sm-tag"):
+                    warned.add(t); W.append(f"component {cid}: repeater '{n}', block '{t}': heading <{x.name}> without data-sm-tag – give the client the level (data-sm-tag=\"h1|h2|h3|h4|h5|h6\", or h2–h6)"); break
+            for x in mine:
+                if "c-btn-group" in x.get("class", []) and not x.has_attr("data-sm-repeater") and ("group", t) not in warned:
+                    warned.add(("group", t)); W.append(f"component {cid}: repeater '{n}', block '{t}': a button group with fixed buttons – a block 'buttons' holds a repeater with one item 'button' per button"); break
+            for x in it.find_all(class_="c-btn"):
+                if x.name == "a" and not x.has_attr("data-sm-option") and "btn" not in warned:
+                    warned.add("btn"); W.append(f"component {cid}: repeater '{n}': button '{x.get_text(strip=True)[:30]}' without an option for its type (data-sm-option=\"button_type\" data-sm-options=\"primary|secondary|text\" data-sm-option-attr=\"data-button-type\")"); break
+    # content groups still written as fixed fields
+    for cc in r.find_all(class_="l-content-container"):
+        if cc.has_attr("data-sm-repeater") or cc.find_parent(attrs={"data-sm-item": True}) or cc.find_parent(attrs={"data-sm-form": True}): continue
+        kids = [k for k in cc.find_all(class_="l-content-item", recursive=False) if k.find(attrs={"data-sm-field": True}) or k.has_attr("data-sm-field")]
+        if len(kids) >= 2: W.append(f"component {cid}: content group (.l-content-container) with {len(kids)} fixed items – make it a list of blocks: data-sm-repeater on the container, data-sm-item=\"<type>\" on each .l-content-item (spec change 45)")
+    nb = sorted({x["data-sm-field"] for x in r.find_all(attrs={"data-sm-field": re.compile(r"^button\d+_link$")})})
+    if nb: W.append(f"component {cid}: numbered button fields ({', '.join(nb)}) – a block 'buttons' with one item 'button' per button lets the client add, remove and reorder them (spec change 45)")
+
+def h1_count(c, h, vals):
+    """h1 on a page from one placement: fixed <h1> outside repeaters and without data-sm-tag + every heading level value 'h1'."""
+    r = BeautifulSoup(h, "html.parser").find(True)
+    n = 0 if r is None else sum(1 for x in r.find_all("h1") if not x.has_attr("data-sm-tag") and nearest_repeater(x) is None)
+    def walk(v):
+        k = 0
+        if isinstance(v, dict):
+            for kk, vv in v.items(): k += (1 if kk.endswith("_level") and vv == "h1" else 0) + walk(vv)
+        elif isinstance(v, list):
+            for x in v: k += walk(x)
+        return k
+    tagged = {x["data-sm-field"] + "_level" for x in (r.find_all(attrs={"data-sm-tag": True}) if r else []) if x.has_attr("data-sm-field")}
+    for k, v in (vals or {}).items():
+        if k in tagged and v == "h1": n += 1
+        elif isinstance(v, list): n += walk(v)
+    return n
+
+def iter_defs(defs, prefix=""):
+    """(path, definition) of every field, also those of repeater items and blocks."""
+    for d in defs or []:
+        if not isinstance(d, dict): continue
+        yield prefix + str(d.get("name")), d
+        if d.get("type") == "repeater":
+            yield from iter_defs(d.get("fields"), prefix + str(d.get("name")) + ".")
+            for b in d.get("blocks") or []:
+                yield from iter_defs(b.get("fields"), prefix + str(d.get("name")) + "." + str(b.get("name")) + ":")
 
 def heading_colour(cid, h, css, W):
     """a component (or a surface in it) that sets its own text colour without data-theme also colours its headings;
@@ -309,7 +423,7 @@ def heading_colour(cid, h, css, W):
         W.append(f"component {cid}: sets its own text colour without data-theme, but not the colour of {', '.join(names)} – the platform colours headings for the light theme; add e.g. [data-sm-comp=\"{cid}\"] :is(h2,h3){{color:inherit}} or data-theme")
 
 def field_meta(c, blocks):
-    """label / help / row_label per field, block_labels per component."""
+    """label / help / row_label per field (also in repeater items and blocks), label per block type, block_labels per component."""
     F = []; cid = c["id"]
     def one(d, where):
         if "label" in d and not (isinstance(d["label"], str) and 0 < len(d["label"]) <= 100): F.append(f"component {cid}: {where}.label must be one string (≤ 100 characters, primary language)")
@@ -320,12 +434,14 @@ def field_meta(c, blocks):
             if d.get("type") != "repeater": F.append(f"component {cid}: {where}: row_label only on a repeater")
             elif not (isinstance(d["row_label"], str) and len(d["row_label"]) <= 100): F.append(f"component {cid}: {where}.row_label must be a string ≤ 100 characters")
             else:
-                subs = {x["name"] for x in d.get("fields", [])}
+                subs = {x["name"] for x in d.get("fields") or []} | {x["name"] for b in d.get("blocks") or [] for x in b.get("fields") or []}
                 for k in re.findall(r"\{(\w+)\}", d["row_label"]):
                     if k not in subs: F.append(f"component {cid}: {where}.row_label uses {{{k}}}, not a field of the item")
-    for d in c.get("fields", []):
-        one(d, d["name"])
-        for sd in d.get("fields", []) if d.get("type") == "repeater" else []: one(sd, f"{d['name']}.{sd['name']}")
+        if d.get("type") == "repeater":
+            if "blocks" in d and "fields" in d: F.append(f"component {cid}: {where}: a repeater has fields (one kind of item) or blocks (block types), not both")
+            for b in d.get("blocks") or []:
+                if "label" in b and not (isinstance(b["label"], str) and 0 < len(b["label"]) <= 100): F.append(f"component {cid}: {where}.{b.get('name')}: block label must be one string (≤ 100 characters)")
+    for path, d in iter_defs(c.get("fields", [])): one(d, path)
     bl = c.get("block_labels")
     if bl is not None:
         if not isinstance(bl, dict): F.append(f"component {cid}: block_labels must be an object {{block: label}}")
@@ -817,8 +933,34 @@ def form_checks(c, h, js, codes, F, W):
         if own > MAX_OWN_FIELDS_WITH_FORM: W.append(f"component {cid}: {own} own fields next to the form – the import saves a component with its form in one go (max. 40 field actions, the form takes ±20) and stops with an error above that: put the form in a component of its own")
     return len(marks)
 
+def row_values(where, d, v, tokens, F, W):
+    """Rows of a repeater in a placement: a list; with block types every row has a valid _block and only the fields of that block."""
+    if not isinstance(v, list): F.append(f"{where} must be a list"); return
+    if d.get("max") and len(v) > d["max"]: F.append(f"{where}: more than {d['max']} items")
+    blocks = {b["name"]: b for b in d.get("blocks") or []}
+    for i, row in enumerate(v):
+        w = f"{where}[{i}]"
+        if not isinstance(row, dict): F.append(f"{w} must be an object"); continue
+        if blocks:
+            b = row.get("_block")
+            if b not in blocks: F.append(f"{w}: _block '{b}' is not a block type of the repeater ({', '.join(blocks)})"); continue
+            defs = blocks[b].get("fields") or []
+        else:
+            if "_block" in row: F.append(f"{w}: _block in a repeater without block types")
+            defs = d.get("fields") or []
+        by = {x["name"]: x for x in defs}
+        for kk, vv in row.items():
+            if kk == "_block": continue
+            x = by.get(kk)
+            if x is None: F.append(f"{w}.{kk} does not exist"); continue
+            if x["type"] == "repeater": row_values(f"{w}.{kk}", x, vv, tokens, F, W)
+            elif x["type"] == "color": color_field_value(f"{w}.{kk}", vv, tokens, F, W)
+            elif x["type"] == "option" and x.get("options") and vv not in x["options"]: F.append(f"{w}.{kk}: '{vv}' is not one of {'|'.join(x['options'])}")
+            elif x["type"] == "image" and vv and not str(vv).startswith("media:"): F.append(f"{w}.{kk} must be a media: reference")
+
 def main(pkg):
     F, W, ok = [], [], []
+    BASE_CSS[0] = open(os.path.join(pkg, "base.css"), encoding="utf-8").read() if os.path.exists(os.path.join(pkg, "base.css")) else ""
     def J(rel):
         try: return json.load(open(os.path.join(pkg, rel), encoding="utf-8"))
         except Exception as e: F.append(f"JSON invalid or missing: {rel}: {e}"); return None
@@ -1016,6 +1158,18 @@ def main(pkg):
         h = open(hp, encoding="utf-8").read(); all_html += h
         F.extend(html_rules(c, h, W))
         F.extend(repeater_rules(c, h))
+        content_list_rules(c, h, F, W)
+        rt = BeautifulSoup(h, "html.parser").find(True)
+        if c.get("type") in ("header", "footer") and rt is not None and not rt.has_attr("data-theme"):
+            W.append(f"component {c['id']}: {c['type']} without data-theme on the root – header and footer sit in the layout outside main, so the platform buttons have no colour; set data-theme=\"light\" or \"dark\" (spec change 47)")
+        jsp_ = os.path.join(cdir, c.get("files", {}).get("js", "component.js"))
+        if c.get("type") == "header" and c.get("files", {}).get("js") and os.path.exists(jsp_):
+            js_ = open(jsp_, encoding="utf-8").read()
+            if "aria-current" in js_ and "pathname" in js_ and "search" not in js_:
+                W.append(f"component {c['id']}: the header JS marks the active page by path only – in the CMS view every menu link has the same path; compare pathname + search (spec change 47)")
+        img_paths = {re.sub(r"\.[a-z0-9_]+:", ".", nm) for nm, fd in iter_defs(c.get("fields", [])) if fd.get("type") == "image"}
+        for k in (c.get("albums") or {}):
+            if k not in img_paths: W.append(f"component {c['id']}: albums.{k} is not an image field (renamed or moved into a list? the key is \"<field>\" or \"<repeater>.<field>\")")
         cpp = os.path.join(cdir, c.get("files", {}).get("css", "component.css"))
         if os.path.exists(cpp): heading_colour(c["id"], h, open(cpp, encoding="utf-8").read(), W)
         ai_status[c["id"]] = ai_instructions_check(c, sm, F, W)
@@ -1043,8 +1197,15 @@ def main(pkg):
             elif d["type"] == "form": pass   # form_checks
             elif f'data-sm-field="{d["name"]}"' not in h: F.append(f"component {c['id']}: field {d['name']} is not in the HTML (run extract_fields.py)")
             if d.get("album") and d["album"] not in albums: F.append(f"component {c['id']}: unknown album {d['album']}")
-            for fd, nm in ([(d, d["name"])] if d["type"] == "color" else []) + [(x, f"{d['name']}.{x.get('name')}") for x in (d.get("fields") or []) if d["type"] == "repeater" and x.get("type") == "color"]:
-                color_field_value(f"component {c['id']}: color field {nm} (default)", fd.get("default"), tokens, F, W)
+            for nm, fd in iter_defs([d]):
+                if fd is not d and fd.get("type") not in FIELD_TYPES: F.append(f"component {c['id']}: field type {fd.get('type')} ({nm})")
+                if fd.get("type") == "color" and "default" in fd: color_field_value(f"component {c['id']}: color field {nm} (default)", fd.get("default"), tokens, F, W)
+                if fd.get("type") == "option" and "options" in fd:
+                    if not (isinstance(fd["options"], list) and fd["options"] and all(isinstance(o, str) and o for o in fd["options"])): F.append(f"component {c['id']}: option {nm}: options must be a list of strings")
+                    if fd.get("target") not in (None, "class", "tag") and not re.fullmatch(r"attr:(data|aria)-[a-z0-9-]+", str(fd.get("target"))): F.append(f"component {c['id']}: option {nm}: target must be class, tag or attr:data-…")
+                    if "default" in fd and isinstance(fd["options"], list) and fd["default"] not in fd["options"]: F.append(f"component {c['id']}: option {nm}: default '{fd['default']}' is not one of {'|'.join(map(str, fd['options']))}")
+                    elif fd is not d and "default" not in fd: W.append(f"component {c['id']}: option {nm} in a list has no default – the value for a new row the client adds (Q52; extract_fields.py fills it from the first item, h1 → h2)")
+            if d["type"] == "repeater" and isinstance(d.get("default"), list): row_values(f"component {c['id']}: {d['name']} (default)", d, d["default"], tokens, F, W)
         e = c.get("effect")
         if e:
             if not os.path.exists(os.path.join(pkg, e.get("script", "-"))): F.append(f"component {c['id']}: effect {e.get('script')} is missing")
@@ -1139,19 +1300,19 @@ def main(pkg):
                 nv += 1
                 if k not in defs: F.append(f"{n}: {cid}: field '{k}' does not exist in the component"); continue
                 d = defs[k]
-                if d["type"] == "repeater":
-                    sub = {s["name"] for s in d["fields"]}
-                    if not isinstance(v, list): F.append(f"{n}: {cid}.{k} must be a list"); continue
-                    if d.get("max") and len(v) > d["max"]: F.append(f"{n}: {cid}.{k}: more than {d['max']} items")
-                    for i, row in enumerate(v):
-                        for kk in row:
-                            if kk not in sub: F.append(f"{n}: {cid}.{k}[{i}].{kk} does not exist")
-                            elif next(s_ for s_ in d["fields"] if s_["name"] == kk).get("type") == "color": color_field_value(f"{n}: {cid}.{k}[{i}].{kk}", row[kk], tokens, F, W)
+                if d["type"] == "repeater": row_values(f"{n}: {cid}.{k}", d, v, tokens, F, W)
                 elif d["type"] == "color": color_field_value(f"{n}: {cid}.{k}", v, tokens, F, W)
+                elif d["type"] == "option" and d.get("options") and v not in d["options"]: F.append(f"{n}: {cid}.{k}: '{v}' is not one of {'|'.join(d['options'])}")
                 elif d["type"] == "form":
                     if not isinstance(v, dict): F.append(f"{n}: {cid}.{k} (form) must be an object that overrides {', '.join(sorted(FORM_OVERRIDE))}")
                     else: form_value_checks(f"{n}: {cid}.{k}", v, codes, F, W, override=True)
                 elif d["type"] == "image" and not str(v).startswith("media:"): F.append(f"{n}: {cid}.{k} must be a media: reference")
+    for pj in glob.glob(os.path.join(pkg, "pages", "*.json")):
+        page = json.load(open(pj, encoding="utf-8")); nh1 = 0
+        for pl in page.get("components", []):
+            cid = pl["component"].split("/")[-1]; hp = os.path.join(pkg, "components", cid, "component.html")
+            if cid in comps and os.path.exists(hp): nh1 += h1_count(comps[cid], open(hp, encoding="utf-8").read(), pl.get("fields") or {})
+        if nh1 > 1: W.append(f"{os.path.basename(pj)}: {nh1} h1 on the page (heading levels included) – one h1 per page")
     ok.append(f"{nv} field values in placements checked")
     pref = set()
     for p_ in glob.glob(os.path.join(pkg, "pages", "*.json")) + glob.glob(os.path.join(pkg, "components", "*", "component.json")):
