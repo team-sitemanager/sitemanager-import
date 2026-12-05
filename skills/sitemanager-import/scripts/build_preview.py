@@ -72,7 +72,7 @@ def buttons_css(st):
             h = d.get("hover") or {}
             return [f"--btn-{t}-bg:{bg}", f"--btn-{t}-fg:{fg}", f"--btn-{t}-hbg:{h.get('background', bg)}", f"--btn-{t}-hfg:{h.get('color', fg)}"]
         light += vs(b, True); dark += vs(b.get("dark") or b, False)
-        bw = re.search(r"(\d+)px", str(b.get("border") or ""))
+        bw = re.search(r"(\d+(?:\.\d+)?)px", str(b.get("border") or ""))
         bg = b.get("background", "transparent")
         edge = f"var(--btn-{t}-fg)" if bg.strip() in ("transparent", "none") else f"var(--btn-{t}-bg)"
         decl = f"background:var(--btn-{t}-bg);color:var(--btn-{t}-fg);" + (f"border:{bw.group(1)}px solid {edge};" if bw else "") + \

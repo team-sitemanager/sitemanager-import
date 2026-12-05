@@ -182,6 +182,10 @@ Building Instructions:
 Spec change 50 (`fields-and-markers.md#root-and-blocks`). Every image or video is its **own block** (`data-sm-block="image"` next to `data-sm-block="content"`), wherever it is (photo next to text, background, poster); its decoration (overlay, band, effect canvas) goes in the image block or the CSS. Blocks may lie **deeper than the root** (on the `.l-grid-area`s under `.l-container > .l-grid-wrapper > .l-grid`): all blocks share one parent; the elements in between are the wrapper and hold only the blocks. Names in `block_labels`, English. Inside a repeater row the image stays in the row.
 - `check_package.py`: errors for blocks with different parents, fields/text/other elements in the wrapper elements, nested blocks, a block on a void element; a warning for a block with an `image`/`video` field and other fields or a repeater.
 
+### Content spacing and icons
+
+Spec change 51 (Q58). (a) The spacing of a `.l-content-container` is `--gap` (`--gap:0` + margins on the elements), never `gap`: the global stylesheet pulls the item after a lone heading up by `calc(var(--gap) * -1)`; `check_package.py` errors on `gap`/`row-gap` without `--gap` and the preview CSS has the same rule. (b) An `icon` field is an icon of the icon library: one colour (`currentColor`), no classes, styles, `var()` or animation inside; the coloured disc and all motion are CSS on a wrapper. Order of sources: icon library > svg of the image library (multi-colour, an `image` field) > embed code (field type still open: keep such an svg fixed, without a field). An icon font only through global classes in `base.css` (`fields-and-markers.md#icons`).
+
 ### Running text and the text editor
 
 Spec change 48 (`fields-and-markers.md#running-text-is-rich-text`). Every piece of running text is `richtext` (`<div class="field-text" data-sm-field="text"><p>…</p></div>`, value HTML with `<p>`), also one paragraph: the block type `text`, intros, descriptions in cards, review texts, the introduction of a section. Short labels stay `text` (headings, eyebrows, button and link texts, price, phone, e-mail, an address line, labels in lists), and so does text inside an `<a>`.

@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.0.0-beta.11 – 2026-12-04
+Content spacing and icons (spec change 51, Q58; import test of the platform).
+- **The spacing of a `.l-content-container` is `--gap`, never `gap`**: the global stylesheet pulls the item after a lone heading up by `calc(var(--gap) * -1)`, so `gap:0` with the default `--gap` (32 px) put the text over the heading in the platform while the preview looked right. `check_package.py`: error for `gap`/`row-gap` on `.l-content-container` without `--gap` (component CSS and `base.css`). `platform-preview-v0.5.css` has the same `:has` rule now, so the preview shows it.
+- **An `icon` field is an icon of the icon library**: one colour (`fill`/`stroke="currentColor"`), `viewBox`, no classes, `style`, `var()` or animation inside the svg; the coloured disc or badge and every hover or motion are CSS on a wrapper. Order of sources: icon library > svg of the image library (multi-colour, an `image` field) > embed code (field type still open: until then keep such an svg as fixed markup). An icon font only through global classes in `base.css`. `check_package.py`: error for classes or `style` inside an icon svg; warnings for other colours, `var()`/`animate`/`use`/`image` inside, and component CSS that styles shapes inside an svg next to an icon field.
+- `references/fields-and-markers.md#icons` (new), `platform-classes/v0.5/platform-classes.md`, `spec-summary.md`, `checklist.md`, `SKILL.md`.
+- `check_migration.py` rule 6: a class that an option switches (`data-sm-options` on the item, without `data-sm-option-attr`) no longer counts as different markup (cards with a colour variant failed the rule; `check_package.py` already handled it).
+- `build_preview.py`: a button border with decimals (`1.5px`) is read correctly (was read as `5px`).
+
 ## 2.0.0-beta.10 – 2026-12-04
 Image and content in separate blocks (spec change 50, Q56).
 - **Every image or video is its own block, wherever it is** (a photo next to text, a background photo, a poster): `data-sm-block="image"` next to `data-sm-block="content"`. In the CMS the client can then select the image on its own and replace it inline; in a block with other fields only the whole block is selectable. Decoration of the image (overlay, band, effect canvas) goes in the image block or the CSS. Inside a repeater row the image stays in the row.

@@ -53,13 +53,31 @@ The import turns `component.html` into a SiteManager code component: the **root*
 | `option` | `data-sm-field` + `data-sm-options="a\|b\|c"` on the element whose **class** switches; or `data-sm-option="<name>"` + `data-sm-options` (+ `data-sm-option-attr="data-…"` for an attribute) on any element, also next to its `data-sm-field` ([Content as a list of blocks](#content-as-a-list-of-blocks)); a heading level: `data-sm-tag="h1\|…\|h6"` → `<field>_level` | value = the option present in the class list, the value of the attribute, or the tag |
 | `color` | `data-sm-field` + `data-sm-color="<value>"` on the element that sets a CSS variable in `style` (`data-sm-color="--red-deep" style="--band: var(--red-deep)"`) | **preferably a token of `stylesheet.json → colors[]`** (`--red-deep` or `var(--red-deep)`): the import links the field to that colour scale (shade 500) or swatch of the Color Palette, so it follows the palette; a `#RRGGBB` value stays a fixed colour. A token that is not in `colors[]` is an error |
 | `video` / `audio` | `data-sm-field` on `<video>` / `<audio>` (`src` or `<source>`) | media item required; video poster = a separate `image` field |
-| `icon` | `data-sm-field` on an inline `<svg>` | the SVG is the value |
+| `icon` | `data-sm-field` on an inline `<svg>` | the SVG is the value and becomes an icon of the **icon library**: one colour, no classes ([Icons](#icons)) |
 | `album` | `data-sm-field` + `data-sm-album="<album-slug>"` on the container of a gallery/slider the client fills | the first child is the item template |
 | `embed` | `<div data-sm-field="<name>" data-sm-integration="<integration name>"></div>` (empty) | the code comes from `integrations[].code`; never style the widget |
 | `repeater` | `data-sm-repeater="<name>"` on the container, `data-sm-item` on each item (`data-sm-item="<block type>"` for a content group: [Content as a list of blocks](#content-as-a-list-of-blocks)) | sub-fields per item; optional `data-sm-max="n"`. **Every row gets the markup of the FIRST item**: all items have the same markup (only field values differ), the first item contains every field (an optional field = empty element, hidden with `:empty`), no inline `style` per item (an index via `:nth-child()` in CSS or JS). **The container is a block element** (`div`, `ul`, `ol`, `tbody`, `section`), never inside `p`, `h1–h6`, `span`, `a` … (a repeater gives blocks). A title over several lines = one `text` field with `<br>` |
 | `form` | `<form data-sm-form="<name>">` in a block (see [Forms](#forms)) | one per component, never on the root, in a repeater or in an inline element; written as one field with the fields of the form and its settings; the import replaces the field markup with the platform form |
 
 Field names: `a-z0-9_`, unique per component (in a repeater: per level), English (`image`, `heading`, `text`, `button_link`, `button_text`, `hours`, `day`, `time`). The **same field may appear more than once** with the same value (e.g. `cta_link` in the nav and in a sticky bar): it is one field.
+
+### Icons
+
+Spec change 51 (Q58). An icon the client may change is an `icon` field and becomes an icon of the platform. Choose the source in this order:
+
+1. **Icon of the icon library** – the normal case: a one-colour svg, `viewBox` required, shapes drawn with `fill="currentColor"` or `fill="none" stroke="currentColor"` (stroke width, line caps and `transform` as attributes), **no classes, no `style`, no `var()`, no animation inside**. The icon library keeps one colour and drops classes. The component colours it with `color` on a wrapper; a coloured disc, badge or ring behind it is CSS on the wrapper (`background: var(--code); border-radius: 50%`), hover and motion go on the wrapper or the whole `svg` (`transform`), never on its shapes.
+2. **Svg of the image library** – a multi-colour svg whose CSS does not style its inside: an `image` field (`<img src="….svg">`, `media.json` type `image`), not an icon.
+3. **Embed code** – last resort, only when the design needs CSS on the inside of the svg; the field type for this follows the decision of the platform. Until then keep such an svg as fixed markup without `data-sm-field` (or redraw it as 1).
+
+```html
+<span class="card__icon"><svg data-sm-field="icon" viewBox="0 0 64 64" aria-hidden="true"><path d="M32 14c5 8 12 14.5 12 22a12 12 0 0 1-24 0c0-7.5 7-14 12-22z" fill="currentColor"/></svg></span>
+```
+```css
+[data-sm-comp="services"] .card__icon{display:grid;place-items:center;inline-size:3.5rem;block-size:3.5rem;border-radius:50%;background:var(--code);color:var(--paper)}
+[data-sm-comp="services"] .card__icon svg{inline-size:100%;block-size:100%}
+```
+
+An icon font is allowed when the design has one, but through global classes in `base.css` (`<i class="…">`), never as a field type. `check_package.py`: error for classes or `style` inside an icon svg; warning for other colours than `currentColor`, for `var()`/`animate`/`use`/`image` inside, and for component CSS that styles shapes inside an svg while the component has an icon field.
 
 **Coloured words** in a `text` or `richtext` value: `<span data-sm-text-color="--red">vandaag</span>` with a token from `stylesheet.json → colors[]` that has `editor`. The import turns it into a text-editor colour the client can change. Do not use a one-off class or inline `style` for this.
 

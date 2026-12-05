@@ -56,7 +56,9 @@ def main(path, md=False):
     for rep in s.find_all(attrs={"data-sm-repeater": True}):
         its = rep.find_all(attrs={"data-sm-item": True}, recursive=False)
         groups = {}   # with block types (spec change 45) the items of one type are compared
-        for i in its: groups.setdefault((i.get("data-sm-item") or "").strip(), set()).add((i.name, " ".join(sorted(i.get("class", [])))))
+        for i in its:   # a class that an option switches (data-sm-options without data-sm-option-attr) is a value, not markup
+            opts = set(i.get("data-sm-options", "").split("|")) if i.has_attr("data-sm-options") and not i.has_attr("data-sm-option-attr") else set()
+            groups.setdefault((i.get("data-sm-item") or "").strip(), set()).add((i.name, " ".join(sorted(c for c in i.get("class", []) if c not in opts))))
         if any(len(g) > 1 for g in groups.values()): odd.append(rep["data-sm-repeater"])
     r(6, "OK" if not odd else "FAIL", f"{len(s.find_all(attrs={'data-sm-repeater': True}))} repeaters with identical siblings; <table> {len(s.find_all('table'))}, <address> {len(s.find_all('address'))}, <blockquote> {len(s.find_all('blockquote'))}, <ul>/<ol> {len(s.find_all(['ul','ol']))}" + (f"; unequal items in: {odd}" if odd else ""))
     # 7 all text in the HTML

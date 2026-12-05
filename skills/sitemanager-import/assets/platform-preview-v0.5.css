@@ -17,6 +17,9 @@
 @container (max-width:768px){.l-grid{flex-direction:column}.l-grid-area{width:100%!important}.l-grid[data-direction-tablet="vertical-reverse"]{flex-direction:column-reverse}}
 .l-content-container{display:flex;flex-direction:column;align-items:flex-start;gap:var(--gap)}
 .l-content-item{min-width:0;max-width:100%}
+/* the platform rule (spec change 51): a lone heading in an item handles its own spacing, the next item is pulled up by the gap.
+   Change the spacing of a content group with --gap, never with gap */
+.l-content-item:has(> :is(h1,h2,h3,h4,h5,h6):only-child):not(:last-child){margin-bottom:calc(var(--gap) * -1)}
 .u-section-spacer{margin-bottom:var(--space-section--outer)}
 .c-text{max-width:100%}
 .c-btn-group{display:flex;flex-wrap:wrap;gap:12px;list-style:none;margin:0;padding:0}

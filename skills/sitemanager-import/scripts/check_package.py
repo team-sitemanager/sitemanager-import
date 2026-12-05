@@ -675,6 +675,35 @@ def own_container_rules(css):
             bad += [x for x in sels if "::" not in x]
     return bad
 
+def content_gap_rules(css):
+    """(selector, props) of rules that set gap/row-gap on .l-content-container without --gap in the same rule (spec change 51, Q58):
+    the global stylesheet pulls the item after a heading up with margin-bottom: calc(var(--gap) * -1)."""
+    bad = []
+    for sels, decl in css_rules(css):
+        props = [k for k in ("gap", "row-gap") if k in decl]
+        if not props or "--gap" in decl: continue
+        bad += [(x, props) for x in sels if has_class(last_compound(x), "l-content-container")]
+    return bad
+
+GAP_MSG = "set --gap instead (e.g. --gap:0): the global stylesheet pulls the item after a lone heading up by calc(var(--gap) * -1), so with gap:0 and the default --gap (32 px) the next item slides over the heading (spec change 51)"
+
+ICON_SHAPES = re.compile(r"\bsvg\b[^,{]*?(?:\s|>)\s*(?:path|circle|ellipse|rect|line|polyline|polygon|g)\b")
+
+def icon_field_checks(where, soup, css, F, W):
+    """an icon field (data-sm-field on an inline svg) becomes an icon of the icon library: one colour (currentColor), no classes;
+    the CSS colours the icon with `color` on a wrapper, never the inside of the svg (spec change 51, Q58)."""
+    icons = soup.find_all("svg", attrs={"data-sm-field": True})
+    for svg in icons:
+        name = svg.get("data-sm-field"); inner = svg.find_all(True)
+        cls = sorted({c for el in inner for c in el.get("class", [])})
+        if cls or any(el.has_attr("style") for el in inner):
+            F.append(f"{where}: icon field {name}: the svg has classes or styles inside ({', '.join('.' + c for c in cls[:5]) or 'style'}) – an icon of the icon library is one colour without classes: draw it with fill/stroke=\"currentColor\" and colour it with `color` on a wrapper; a coloured disc or badge is CSS on the wrapper (or keep the svg as fixed markup without data-sm-field)")
+        cols = {(el.get(a) or "").strip().lower() for el in [svg] + inner for a in ("fill", "stroke")} - {"", "none", "currentcolor"}
+        if cols: W.append(f"{where}: icon field {name}: colours {', '.join(sorted(cols))} in the svg – the icon library keeps one colour (currentColor); a multi-colour svg is an image of the image library")
+        if re.search(r"var\(|<animate|<use\b|<image\b", str(svg)): W.append(f"{where}: icon field {name}: var(), animate, use or image inside the svg – the icon library removes them")
+    if icons and ICON_SHAPES.search(re.sub(r"/\*.*?\*/", "", css, flags=re.S)):
+        W.append(f"{where}: component.css styles shapes inside an svg (svg path/circle/g …) while the component has an icon field – style the wrapper (color, background, size, transform), not the inside of the icon")
+
 def button_buttons_checks(st, sm_ver, known, comps_dark_types, tokens_root, F, W):
     """stylesheet.json → buttons[]: type (primary/secondary/text) instead of class; background, color, hover {background, color} for the light
     theme, optional dark {background, color, hover}; the import writes the button variables from them without AI."""
@@ -750,6 +779,7 @@ def platform_checks(pkg, sm, st, comps, tokens_root, F, W, ok):
                     bad = [k for k in decl if k in BTN_PROPS or k.startswith("padding") or k == "border-radius"]
                     if bad: W.append(f"base.css: {s} sets {', '.join(sorted(bad))} – the look of a platform button comes from stylesheet.json → buttons[] (the import writes it); base.css only adds a new data-button-type or motion (transform, transition)")
         for x in own_container_rules(base): W.append(f"base.css: {x} builds an own container (max-width/width + auto margin) – use .l-container / .l-container-fluid / .l-container-full")
+        for x, pr in content_gap_rules(base): F.append(f"base.css: {x} sets {'/'.join(pr)} on .l-content-container – " + GAP_MSG)
     if re.search(r"data-button-mode", base): F.append("base.css: data-button-mode does not exist (not in version 1, no CSS in v0.5)")
     for cid, c in comps.items():
         cdir = os.path.join(pkg, "components", cid)
@@ -767,6 +797,8 @@ def platform_checks(pkg, sm, st, comps, tokens_root, F, W, ok):
         owncss = own_btn({x for s in [s for ss, _ in css_rules(css) for s in ss] for x in re.findall(r"\.([\w-]+)", s)})
         if own or owncss: W.append(f"component {cid}: own button class {', '.join('.' + x for x in sorted(set(own) | set(owncss)))} – a button is <a class=\"c-btn\" data-button-type=\"primary|secondary|text\"> in ul.c-btn-group > li.c-btn-item (references/platform-classes)")
         for x in own_container_rules(css): W.append(f"component {cid}: {x} builds an own container (max-width/width + auto margin) – use .l-container / .l-container-fluid / .l-container-full (a repeating or special layout may stay an own CSS grid, an own container may not)")
+        for x, pr in content_gap_rules(css): F.append(f"component {cid}: {x} sets {'/'.join(pr)} on .l-content-container – " + GAP_MSG)
+        icon_field_checks(f"component {cid}", soup, css, F, W)
         if contract and not soup.select(".l-container, .l-container-fluid, .l-container-full"):
             W.append(f"component {cid}: no .l-container / .l-container-fluid / .l-container-full – a section sits in a platform container (spec change 39)")
         elif soup.select(".l-container, .l-container-fluid, .l-container-full"): n_cont += 1
