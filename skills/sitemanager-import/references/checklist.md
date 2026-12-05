@@ -40,6 +40,8 @@ media.json
 
 stylesheet.json
 - [ ] has `colors`, `fonts`, `fonts_source` (object with `url`), `scale`, `buttons`, `base_css`, `base_js`; every colour value equals its token in `:root` of base.css
+- [ ] the body text is **1rem** (`scale.body` 1rem + `size_px`; `body{font-size:1rem}`; no font-size on `html`/`:root`) and every rem in `base.css` and `component.css` is relative to it (spec change 52)
+- [ ] every type in `buttons[]` has `padding` (vertical + horizontal, preferably `em`), `radius` and, for an outline button, `border` (`<width> solid <colour>`); colours a token, hex, `rgb()/hsl()`, `transparent` or `currentColor`
 - [ ] roles: if any colour has `palette`, there is exactly one `primary` and one `secondary`, and no family twice; `editor` is `light`/`dark` (or a list); `surface` at most one `dark` and one `light`, only with palette roles; `editor_defaults` uses tokens from `colors[]`; `fonts[].use` is heading/body/accent; `breakpoints` are numbers
 - [ ] colour scales = the `palette` roles only (2–4, never more than 10); every other `#RRGGBB` colour becomes a swatch: at most 20 of them (with roles: all; without roles: only `editor`/`editor_defaults`/`surface` colours)
 - [ ] no colour token that ends with a palette setting (`-h`, `-s`, `-l`, `-lightness`, `-darkness`, `-light-angle`, `-dark-amount`, …): the import would rename the swatch to `<name>-c`
@@ -61,7 +63,7 @@ Components
 - [ ] every repeater item has the markup of the first item (same tags/classes/fields, only values differ; the first item has every field, optional ones empty + `:empty`); no inline `style` per item (index via `:nth-child()`)
 - [ ] content groups (`.l-content-container` and every other stack of loose elements, also in header and footer) are repeaters with block types: one element per item, every item typed, items of one type with the same markup; buttons as a block `buttons` with an item `button` per button and the option `button_type`; headings with `data-sm-tag` (h1–h6, or h2–h6); no numbered button fields (`button1_link`); logo, menu, language switch and the navigation's call to action stay fixed
 - [ ] the spacing of a `.l-content-container` is set with `--gap` (e.g. `--gap:0`), never with `gap`/`row-gap` (spec change 51)
-- [ ] every `icon` field is a one-colour svg (`currentColor`, `viewBox`, no classes/`style`/`var()`/animation inside); disc, badge, hover and motion are CSS on a wrapper; a multi-colour svg is an `image` (spec change 51)
+- [ ] every `icon` field keeps the svg of the design (`viewBox` in camelCase; classes of its parts styled in `component.css`, scoped on `[data-sm-comp]`); no `id`, `<script>`, `on…=`, `javascript:`, `<foreignObject>`, `<iframe>/<object>/<embed>` or external `href`/`src` inside (spec change 53)
 - [ ] header and footer components have `data-theme` on their root (`light` or `dark`, also for a light header); the header JS marks the active menu item by path **and** query (`pathname + search`)
 - [ ] every item with `data-sm-item` is an ordinary element (div, li …), never `hr`/`img`/`input`; every option field in a list has a `default` within its `options` (the value of a new row: `h2` for a heading unless a new heading really is the page title, the usual button type)
 - [ ] block types and their fields follow the vocabulary (`eyebrow`, `heading`, `text`, `buttons`/`button`, `list`/`list_item`, `links`/`link`, `divider`, `contact` …; main field = type name, others `<type>_<part>`); repeater `content` or `<part>_content`

@@ -184,7 +184,15 @@ Spec change 50 (`fields-and-markers.md#root-and-blocks`). Every image or video i
 
 ### Content spacing and icons
 
-Spec change 51 (Q58). (a) The spacing of a `.l-content-container` is `--gap` (`--gap:0` + margins on the elements), never `gap`: the global stylesheet pulls the item after a lone heading up by `calc(var(--gap) * -1)`; `check_package.py` errors on `gap`/`row-gap` without `--gap` and the preview CSS has the same rule. (b) An `icon` field is an icon of the icon library: one colour (`currentColor`), no classes, styles, `var()` or animation inside; the coloured disc and all motion are CSS on a wrapper. Order of sources: icon library > svg of the image library (multi-colour, an `image` field) > embed code (field type still open: keep such an svg fixed, without a field). An icon font only through global classes in `base.css` (`fields-and-markers.md#icons`).
+Spec change 51 (Q58). (a) The spacing of a `.l-content-container` is `--gap` (`--gap:0` + margins on the elements), never `gap`: the global stylesheet pulls the item after a lone heading up by `calc(var(--gap) * -1)`; `check_package.py` errors on `gap`/`row-gap` without `--gap` and the preview CSS has the same rule. (b) replaced by spec change 53 (below).
+
+### Root size and buttons
+
+Spec change 52 (Q59). **1rem = the body text of the design**: the platform puts the body size on the root (`html`, `--font-size--base`), so `scale.body` is `1rem` with its size in `size_px` (e.g. 17), `base.css` has `body{font-size:1rem}` and no font-size on `html`/`:root`, and every rem in `base.css` and `component.css` is relative to the body text (rem in `@media` conditions stays on the browser's 16 px). `check_package.py` errors when `scale.body` is not 1rem; `rebase_rem.py` converts a package written on a 16 px root; the preview sets `html{font-size:<size_px>px}`. **Buttons**: the import writes `padding` (one vertical and one horizontal value; preferably `em`), `radius` and `border` (`<width> solid <colour>`, drawn as a box-shadow, not counted in the size; `currentColor` follows the text colour, also on hover) of each type into the platform button variables, without AI; colours may also be `rgb()/rgba()/hsl()/hsla()`. Font, weight and focus are set by the style AI.
+
+### Icons
+
+Spec change 53 (Q60; replaces 51 b). An `icon` field keeps the svg of the design. The import picks the source: a one-colour svg without classes, ids, `style`, `var()` or animation elements → icon library; any other svg → the Code source of the field, published unchanged. Style the parts in `component.css`, scoped on `[data-sm-comp]`; no `id`, `<script>`, `on…=`, `javascript:`, `<foreignObject>`, `<iframe>/<object>/<embed>` or external `href`/`src` inside (errors); `viewBox` in camelCase (`fields-and-markers.md#icons`).
 
 ### Running text and the text editor
 
@@ -288,8 +296,8 @@ A JSON array:
     { "token": "--sans", "family": "Instrument Sans", "fallback": "system-ui, sans-serif", "weights": [400, 600], "role": "body text", "use": "body" }
   ],
   "fonts_source": { "type": "google", "url": "https://fonts.googleapis.com/css2?family=…&display=swap" },
-  "scale": { "body": { "font": "400 17px/1.6 var(--sans)" }, "h1": { "size": "clamp(38px, 5.2vw, 68px)", "line_height": "1.02" } },
-  "buttons": [ { "type": "primary", "name": "Primair", "background": "var(--red)", "color": "#fff", "hover": { "background": "var(--red-deep)", "color": "#fff" }, "dark": { "background": "var(--red)", "color": "#fff", "hover": { "background": "var(--red-deep)", "color": "#fff" } }, "padding": "12px 22px", "radius": "4px", "focus": "…" } ],
+  "scale": { "body": { "font": "400 1rem/1.6 var(--sans)", "size_px": 17 }, "h1": { "size": "clamp(2.235rem, calc(1.5rem + 3vw), 4rem)", "line_height": "1.02" } },
+  "buttons": [ { "type": "primary", "name": "Primair", "background": "var(--red)", "color": "#fff", "hover": { "background": "var(--red-deep)", "color": "#fff" }, "dark": { "background": "var(--red)", "color": "#fff", "hover": { "background": "var(--red-deep)", "color": "#fff" } }, "padding": ".75em 1.4em", "radius": "4px", "border": "2px solid currentColor", "focus": "…" } ],
   "links": {}, "spacing": {}, "radius": {}, "motion": {}, "image_grade": null,
   "breakpoints": { "mobile": 576, "tablet": 992, "desktop": 1200 },
   "base_css": "base.css", "base_js": "base.js"

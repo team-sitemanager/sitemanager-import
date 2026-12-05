@@ -8,6 +8,7 @@ is not in the preview. Do not edit the preview by hand: change the package and b
 The platform classes (spec change 39: .l-container, .l-grid, .c-btn, …) belong to the platform's global stylesheet, which a
 package does not contain: the preview puts an approximation in front of base.css (assets/platform-preview-v<platform_classes>.css +
 the buttons generated from stylesheet.json → buttons[]). It is for the preview only, never part of the package or the import.
+The root font size is the body text of the design, as on the platform (spec change 52): html { font-size: scale.body.size_px }.
 Optional lighter image for the preview only: preview/assets/<stem>-<width>.webp is used instead of a
 package image ../../<path>/<stem>.<ext> (width/height scaled).
 Every <ul data-sm-menu> gets the menu of sm-package.json → menu in the markup of the platform's [:swmenu:]
@@ -59,27 +60,37 @@ def menu_html(sm):
 
 SKILL_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 
+BORDER_RE = re.compile(r"\s*(\d*\.?\d+(?:px|em|rem)|0)\s+solid\s+(.+?)\s*")
+
 def buttons_css(st):
-    """The button look from stylesheet.json → buttons[] as the import writes it to the platform's Buttons element: colours per type and
-    theme (light/dark, the closest data-theme wins through inherited custom properties); font, padding, radius and border width are
-    taken from the same item (the platform's style AI sets them in the real project)."""
+    """The button look from stylesheet.json → buttons[] as the import writes it to the platform's Buttons element (spec change 52):
+    colours per type and theme (light/dark, the closest data-theme wins through inherited custom properties), padding, radius and the
+    border (<width> solid <colour>, drawn as a box-shadow like the platform: it does not add to the size; currentColor follows the text
+    colour, also on hover). Font and focus come from the same item (the platform's style AI sets them in the real project)."""
     light, dark, rules = [], [], []
     for b in st.get("buttons", []):
         t = b.get("type")
         if not t: continue
-        def vs(d, hv):
+        def vs(d):
             bg, fg = d.get("background", "transparent"), d.get("color", "inherit")
             h = d.get("hover") or {}
             return [f"--btn-{t}-bg:{bg}", f"--btn-{t}-fg:{fg}", f"--btn-{t}-hbg:{h.get('background', bg)}", f"--btn-{t}-hfg:{h.get('color', fg)}"]
-        light += vs(b, True); dark += vs(b.get("dark") or b, False)
-        bw = re.search(r"(\d+(?:\.\d+)?)px", str(b.get("border") or ""))
-        bg = b.get("background", "transparent")
-        edge = f"var(--btn-{t}-fg)" if bg.strip() in ("transparent", "none") else f"var(--btn-{t}-bg)"
-        decl = f"background:var(--btn-{t}-bg);color:var(--btn-{t}-fg);" + (f"border:{bw.group(1)}px solid {edge};" if bw else "") + \
+        light += vs(b); dark += vs(b.get("dark") or b)
+        bm = BORDER_RE.fullmatch(str(b.get("border") or ""))
+        ring = f"box-shadow:0 0 0 {bm.group(1)} {bm.group(2)};" if bm else ""
+        decl = f"background:var(--btn-{t}-bg);color:var(--btn-{t}-fg);" + ring + \
                (f"font:{b['font']};" if b.get("font") else "") + (f"padding:{b['padding']};" if b.get("padding") else "") + (f"border-radius:{b['radius']};" if b.get("radius") else "")
-        rules.append(f'.c-btn[data-button-type="{t}"]{{{decl}}}\n.c-btn[data-button-type="{t}"]:hover,.c-btn[data-button-type="{t}"]:focus-visible{{background:var(--btn-{t}-hbg);color:var(--btn-{t}-hfg);' + (f"border-color:var(--btn-{t}-hbg);" if bw and bg.strip() not in ("transparent", "none") else "") + "}")
+        rules.append(f'.c-btn[data-button-type="{t}"]{{{decl}}}\n.c-btn[data-button-type="{t}"]:hover,.c-btn[data-button-type="{t}"]:focus-visible{{background:var(--btn-{t}-hbg);color:var(--btn-{t}-hfg);}}')
     head = f":root,[data-theme=\"light\"]{{{';'.join(light)}}}\n[data-theme=\"dark\"]{{{';'.join(dark)}}}" if light else ""
     return "/* buttons from stylesheet.json → buttons[] (preview) */\n" + head + "\n" + "\n".join(rules)
+
+def root_css(st):
+    """html { font-size } = the body text of the design (scale.body.size_px), as the platform sets --font-size--base on html."""
+    body = (st.get("scale") or {}).get("body") or {}
+    px = body.get("size_px")
+    if not isinstance(px, (int, float)):
+        print("note: stylesheet.json → scale.body.size_px is missing; the preview uses a 16 px root"); px = 16
+    return f"/* root = body text of the design (preview; the platform sets it from scale.body.size_px) */\nhtml{{font-size:{px}px}}"
 
 def platform_css(sm, st):
     """Preview-only stand-in for the platform's global stylesheet classes of the boilerplate version in sm-package.json → platform_classes."""
@@ -115,7 +126,7 @@ def main(pkg, page="home"):
             tag = tag.replace(ow.group(0), f' width="{w}"').replace(oh.group(0), f' height="{round(int(oh.group(1)) * w / int(ow.group(1)))}"')
         return tag
     MENU = menu_html(sm)
-    css, head_h, main_h, foot_h, js_comp, effects = [platform_css(sm, st), read(os.path.join(pkg, st.get("base_css", "base.css")))], [], [], [], [], []
+    css, head_h, main_h, foot_h, js_comp, effects = [root_css(st), platform_css(sm, st), read(os.path.join(pkg, st.get("base_css", "base.css")))], [], [], [], [], []
     lay = sm.get("layout") or {}
     order = [{"component": "components/" + c, "type": "header"} for c in lay.get("header", [])] + \
             [pl for pl in pag["components"] if pl.get("type") not in ("header", "footer")] + \

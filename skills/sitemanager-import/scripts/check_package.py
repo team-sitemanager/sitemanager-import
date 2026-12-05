@@ -24,6 +24,8 @@ page:<slug>#anchor (the import drops the anchor),
 English names and labels in the CMS (spec change 49): component name, block labels, block_labels, field label/help, a fixed row_label, colour/font/button names in stylesheet.json,
 image and content in separate blocks (spec change 50): blocks may lie deeper than the root with one common parent, the wrapper elements
 hold only the blocks, an image/video field next to other fields or a repeater in one block (warning).
+1rem = the body text (spec change 52): scale.body 1rem + size_px, no font-size on html/:root, body { font-size: 1rem }; buttons[] padding
+(1–2 lengths, em preferred), radius and border (<width> solid <colour>), colours also rgb()/hsl(); svg values with camelCase attributes (viewBox).
 Output: ✓ passed checks, ⚠ warnings, ✗ errors. Exit code 1 if there are errors."""
 import json, os, sys, re, subprocess, glob, shutil, html as htmlmod
 from bs4 import BeautifulSoup
@@ -45,6 +47,7 @@ MAX_BYTES = 60000
 TAG_LEVELS = ("h1", "h2", "h3", "h4", "h5", "h6")
 VOID_EL = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"}
 BASE_CSS = [""]   # base.css of the package (own button variants)
+ICON_KINDS = {}   # icon fields: library (one colour) / code (the svg of the design)
 EDITORS = ("inline", "basic", "heading", "full")
 SENTENCE_RE = re.compile(r"[.!?…]\s+[A-ZÀ-ÖØ-Þ0-9€\"'“(]")
 INLINE = {"p", "h1", "h2", "h3", "h4", "h5", "h6", "span", "a", "em", "strong", "small", "b", "i", "label", "button", "q", "cite", "time", "abbr", "sup", "sub"}
@@ -340,6 +343,8 @@ def item_signature(it):
     switches and the tag of a heading with data-sm-tag are values too; a nested repeater counts once (its rows are content)."""
     sig = []
     def walk(el, top=False):
+        if el.name == "svg" and el.has_attr("data-sm-field"):   # an icon field: the whole svg (its attributes too) is the value
+            sig.append(("svg", "", el.get("data-sm-field"), None, None, ())); return
         cls = el.get("class", [])
         if el.has_attr("data-sm-options") and not el.has_attr("data-sm-option-attr"):
             opts = set(el["data-sm-options"].split("|")); cls = [x for x in cls if x not in opts]
@@ -687,22 +692,103 @@ def content_gap_rules(css):
 
 GAP_MSG = "set --gap instead (e.g. --gap:0): the global stylesheet pulls the item after a lone heading up by calc(var(--gap) * -1), so with gap:0 and the default --gap (32 px) the next item slides over the heading (spec change 51)"
 
-ICON_SHAPES = re.compile(r"\bsvg\b[^,{]*?(?:\s|>)\s*(?:path|circle|ellipse|rect|line|polyline|polygon|g)\b")
 
-def icon_field_checks(where, soup, css, F, W):
-    """an icon field (data-sm-field on an inline svg) becomes an icon of the icon library: one colour (currentColor), no classes;
-    the CSS colours the icon with `color` on a wrapper, never the inside of the svg (spec change 51, Q58)."""
+ICON_BAD_TAGS = ("script", "foreignobject", "iframe", "object", "embed")
+
+def icon_kind(svg):
+    """Where the import puts an icon field (spec change 51 b as amended by 53, Q60): 'library' for a one-colour svg without anything the CSS relies
+    on (fill/stroke currentColor or none, no classes, ids, style, var() or animation elements), else 'code' (the svg itself, published unchanged)."""
+    inner = [svg] + svg.find_all(True)
+    if any(el.get("class") and el is not svg for el in inner) or any(el.has_attr("style") or el.has_attr("id") for el in inner): return "code"
+    if re.search(r"var\(|<animate|<set\b", str(svg), re.I): return "code"
+    cols = {(el.get(a) or "").strip().lower() for el in inner for a in ("fill", "stroke")} - {"", "none", "currentcolor"}
+    return "code" if cols else "library"
+
+def icon_field_checks(where, soup, css, F, W, kinds=None):
+    """An icon field (data-sm-field on an inline svg) keeps the svg of the design (spec change 53, Q60): the import puts a one-colour svg without
+    classes in the icon library and any other svg (classes, style, var(), animated parts, fixed colours) in the Code source of the field, unchanged.
+    Errors for what the platform does not publish: <script>, on…= attributes, javascript:, <foreignObject>, <iframe>/<object>/<embed>, an external
+    href/src; and for an id (not made unique per placement). The classes of the parts are styled in component.css, scoped on [data-sm-comp]."""
     icons = soup.find_all("svg", attrs={"data-sm-field": True})
     for svg in icons:
-        name = svg.get("data-sm-field"); inner = svg.find_all(True)
-        cls = sorted({c for el in inner for c in el.get("class", [])})
-        if cls or any(el.has_attr("style") for el in inner):
-            F.append(f"{where}: icon field {name}: the svg has classes or styles inside ({', '.join('.' + c for c in cls[:5]) or 'style'}) – an icon of the icon library is one colour without classes: draw it with fill/stroke=\"currentColor\" and colour it with `color` on a wrapper; a coloured disc or badge is CSS on the wrapper (or keep the svg as fixed markup without data-sm-field)")
-        cols = {(el.get(a) or "").strip().lower() for el in [svg] + inner for a in ("fill", "stroke")} - {"", "none", "currentcolor"}
-        if cols: W.append(f"{where}: icon field {name}: colours {', '.join(sorted(cols))} in the svg – the icon library keeps one colour (currentColor); a multi-colour svg is an image of the image library")
-        if re.search(r"var\(|<animate|<use\b|<image\b", str(svg)): W.append(f"{where}: icon field {name}: var(), animate, use or image inside the svg – the icon library removes them")
-    if icons and ICON_SHAPES.search(re.sub(r"/\*.*?\*/", "", css, flags=re.S)):
-        W.append(f"{where}: component.css styles shapes inside an svg (svg path/circle/g …) while the component has an icon field – style the wrapper (color, background, size, transform), not the inside of the icon")
+        name = svg.get("data-sm-field"); inner = [svg] + svg.find_all(True)
+        bad = sorted({el.name for el in inner if el.name.lower() in ICON_BAD_TAGS})
+        if bad: F.append(f"{where}: icon field {name}: <{'>, <'.join(bad)}> in the svg – not allowed in an icon (the platform would put it in the icon library, one colour)")
+        ev = sorted({a for el in inner for a in el.attrs if a.lower().startswith("on")})
+        if ev: F.append(f"{where}: icon field {name}: event attribute(s) {', '.join(ev)} in the svg – motion is CSS in component.css")
+        if re.search(r"javascript:", str(svg), re.I): F.append(f"{where}: icon field {name}: javascript: in the svg")
+        ext = sorted({v for el in inner for a in ("href", "xlink:href", "src") for v in [str(el.get(a) or "").strip()] if v and not v.startswith("#")})
+        if ext: F.append(f"{where}: icon field {name}: external href/src in the svg ({', '.join(ext)[:80]}) – an icon is self-contained")
+        ids = sorted({el.get("id") for el in inner if el.has_attr("id")})
+        if ids: F.append(f"{where}: icon field {name}: id in the svg ({', '.join(ids)}) – ids are not made unique per placement or row; use classes")
+        if kinds is not None: kinds[icon_kind(svg)] = kinds.get(icon_kind(svg), 0) + 1
+    if icons:
+        parts = sorted({c for svg in icons for el in svg.find_all(True) for c in el.get("class", [])} | {c for svg in icons for c in svg.get("class", [])})
+        base = re.sub(r"/\*.*?\*/", "", BASE_CSS[0], flags=re.S)
+        inbase = [c for c in parts if re.search(r"\." + re.escape(c) + r"(?![\w-])", base)]
+        if inbase: W.append(f"{where}: the classes of icon parts are styled in base.css ({', '.join('.' + c for c in inbase[:6])}) – style them in component.css, scoped on [data-sm-comp]")
+
+LEN_RE = r"(?:-?\d*\.?\d+(?:em|rem|px|%)|0|var\(\s*--[\w-]+\s*(?:,[^)]*)?\))"
+
+def button_box_checks(where, b, tok_ok, F, W):
+    """padding, radius and border of a button type (spec change 52): the import writes them without AI into the platform button variables
+    (--padding_vertical/--padding_horizontal, --btn-radius, --border-thickness + --border-color); font, weight and focus stay for the style AI."""
+    pad = b.get("padding")
+    if pad is None:
+        if b.get("type") != "text": W.append(f"stylesheet.json buttons {where}: no 'padding' – the platform default is used (padding in em follows the font size of the button)")
+    else:
+        parts = str(pad).split()
+        if not (1 <= len(parts) <= 4 and all(re.fullmatch(LEN_RE, x) for x in parts)): F.append(f"stylesheet.json buttons {where}.padding = {pad!r}: 1–4 lengths (em, rem, px, %, 0) or tokens")
+        elif (len(parts) == 3 and parts[0] != parts[2]) or (len(parts) == 4 and (parts[0] != parts[2] or parts[1] != parts[3])):
+            W.append(f"stylesheet.json buttons {where}.padding = {pad!r}: the platform has one vertical and one horizontal padding – the import uses the top and the right value")
+    rad = b.get("radius")
+    if rad is not None and not (len(str(rad).split()) == 1 and re.fullmatch(LEN_RE, str(rad).strip())):
+        F.append(f"stylesheet.json buttons {where}.radius = {rad!r}: one length (rem, px, em, %, 0) or a token")
+    bd = b.get("border")
+    if bd is not None and str(bd).strip() not in ("none", "0"):
+        m = re.fullmatch(r"\s*(\d*\.?\d+(?:px|em|rem)|0)\s+(\w+)\s+(.+?)\s*", str(bd))
+        if not m: F.append(f"stylesheet.json buttons {where}.border = {bd!r}: '<width> solid <colour>' (e.g. '1.5px solid currentColor')")
+        elif m.group(2) != "solid": F.append(f"stylesheet.json buttons {where}.border = {bd!r}: only solid (the platform draws the border as a box-shadow)")
+        elif not tok_ok(m.group(3)): F.append(f"stylesheet.json buttons {where}.border colour {m.group(3)!r}: a token, #hex, rgb()/hsl(), or currentColor (follows the text colour in both themes and on hover)")
+
+def body_size_checks(pkg, st, F, W, ok):
+    """1rem = the body text of the design (spec change 52): the platform sets the body size on the root (html, --font-size--base =
+    scale.body.size_px), so the rem values of the package are only right when the body text is 1rem."""
+    body = (st.get("scale") or {}).get("body")
+    if not isinstance(body, dict): F.append("stylesheet.json → scale.body is missing (the body text: size 1rem + size_px)"); return
+    m = re.fullmatch(r"\s*(\d*\.?\d+)(px|rem|em)\s*", str(body.get("size") or "")) or \
+        re.search(r"(?:^|\s)(\d*\.?\d+)(px|rem|em)(?=\s*/|\s|$)", str(body.get("font") or ""))
+    px = body.get("size_px")
+    if not m: F.append("stylesheet.json → scale.body has no size (size: \"1rem\" or the font shorthand '400 1rem/1.6 var(--text)')")
+    elif not (m.group(2) == "rem" and float(m.group(1)) == 1):
+        F.append(f"stylesheet.json → scale.body is {m.group(1)}{m.group(2)}: the body text must be 1rem (1rem = the body text of the design; the platform puts "
+                 f"its size on html) – run scripts/rebase_rem.py, which sets 1rem + size_px and rescales every rem value")
+    if not isinstance(px, (int, float)):
+        if m and m.group(2) == "rem" and float(m.group(1)) == 1: W.append("stylesheet.json → scale.body.size_px is missing: the body text size in px (the root size on the platform); 16 is assumed")
+    elif not 12 <= px <= 24: W.append(f"stylesheet.json → scale.body.size_px = {px}: unusual body text size (12–24 px)")
+    bp = os.path.join(pkg, st.get("base_css", "base.css"))
+    css = open(bp, encoding="utf-8").read() if os.path.exists(bp) else ""
+    plain = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+    for mm in re.finditer(r"(?:^|[},])\s*((?:html|:root)(?:\s*,\s*(?:html|:root|body))*)\s*\{([^}]*)\}", plain):
+        if re.search(r"(^|;)\s*font-size\s*:", mm.group(2)) or re.search(r"(^|;)\s*font\s*:[^;]*\d(px|rem|em|%)", mm.group(2)):
+            F.append(f"base.css: font-size on {mm.group(1).strip()} – the platform sets the root size from scale.body.size_px; remove it")
+    for mm in re.finditer(r"(?:^|[},])\s*body\s*\{([^}]*)\}", plain):
+        fs = re.search(r"(?:^|;)\s*font-size\s*:\s*([^;]+)", mm.group(1))
+        if fs and fs.group(1).strip() not in ("1rem", "inherit", "var(--font-size--base)"):
+            F.append(f"base.css: body {{ font-size: {fs.group(1).strip()} }} – the body text is 1rem (run scripts/rebase_rem.py)")
+    if m and m.group(2) == "rem" and float(m.group(1)) == 1: ok.append(f"body text 1rem = {px if isinstance(px, (int, float)) else 16} px (root size on the platform)")
+
+SVG_CASE = ("viewBox", "preserveAspectRatio", "gradientUnits", "gradientTransform", "patternUnits", "patternTransform", "clipPathUnits",
+            "maskUnits", "maskContentUnits", "markerWidth", "markerHeight", "refX", "refY", "stdDeviation", "textLength", "pathLength", "spreadMethod")
+
+def svg_case_checks(pkg, F):
+    """svg values in component.json and pages/*.json keep the camelCase attributes of SVG (viewBox, not viewbox): an HTML parser lowercases
+    them, an XML parser (the icon library) does not read the lowercase name. extract_fields.py writes them right."""
+    files = glob.glob(os.path.join(pkg, "components", "*", "component.json")) + glob.glob(os.path.join(pkg, "pages", "*.json"))
+    for p in files:
+        t = open(p, encoding="utf-8").read()
+        bad = [a for a in SVG_CASE if re.search(r"<[a-zA-Z][^<>]*?\s" + a.lower() + r"\s*=", t)]   # case-sensitive: only the lowercase spelling
+        if bad: F.append(f"{os.path.relpath(p, pkg)}: svg attribute(s) in lowercase ({', '.join(a.lower() for a in bad)}) – write {', '.join(bad)} (run extract_fields.py again)")
 
 def button_buttons_checks(st, sm_ver, known, comps_dark_types, tokens_root, F, W):
     """stylesheet.json → buttons[]: type (primary/secondary/text) instead of class; background, color, hover {background, color} for the light
@@ -710,12 +796,12 @@ def button_buttons_checks(st, sm_ver, known, comps_dark_types, tokens_root, F, W
     btns = st.get("buttons")
     if not isinstance(btns, list): F.append("stylesheet.json: buttons must be a list"); return
     seen = {}
-    tok_ok = lambda v: isinstance(v, str) and (re.fullmatch(r"var\(\s*--[\w-]+\s*(,[^)]*)?\)|#[0-9a-fA-F]{3,8}|transparent|currentColor|rgba?\([^)]*\)", v.strip()) is not None)
+    tok_ok = lambda v: isinstance(v, str) and (re.fullmatch(r"var\(\s*--[\w-]+\s*(,[^)]*)?\)|#[0-9a-fA-F]{3,8}|transparent|currentColor|(?:rgba?|hsla?)\([^)]*\)", v.strip()) is not None)
     def val(where, k, v, need=True):
         if v is None:
             if need: F.append(f"stylesheet.json buttons {where}: '{k}' is missing")
             return
-        if not tok_ok(v): F.append(f"stylesheet.json buttons {where}.{k} = {v!r}: a token (var(--x)), #hex, transparent or currentColor (no free text: the import translates the value)")
+        if not tok_ok(v): F.append(f"stylesheet.json buttons {where}.{k} = {v!r}: a token (var(--x)), #hex, rgb()/rgba()/hsl()/hsla(), transparent or currentColor (no free text: the import translates the value)")
         else:
             for t in re.findall(r"var\(\s*(--[\w-]+)", v):
                 if tokens_root and t not in tokens_root: W.append(f"stylesheet.json buttons {where}.{k}: {t} is not a token in :root of base.css")
@@ -735,6 +821,7 @@ def button_buttons_checks(st, sm_ver, known, comps_dark_types, tokens_root, F, W
         if t in seen: F.append(f"stylesheet.json buttons: type {t} twice (one item per type)"); continue
         seen[t] = b
         val(where, "color", b.get("color")); val(where, "background", b.get("background"), need=t != "text")
+        button_box_checks(where, b, tok_ok, F, W)
         hov(where, b.get("hover")) if "hover" in b else F.append(f"stylesheet.json buttons{where}: 'hover' {{background, color}} is missing")
         d = b.get("dark")
         if d is not None:
@@ -798,7 +885,7 @@ def platform_checks(pkg, sm, st, comps, tokens_root, F, W, ok):
         if own or owncss: W.append(f"component {cid}: own button class {', '.join('.' + x for x in sorted(set(own) | set(owncss)))} – a button is <a class=\"c-btn\" data-button-type=\"primary|secondary|text\"> in ul.c-btn-group > li.c-btn-item (references/platform-classes)")
         for x in own_container_rules(css): W.append(f"component {cid}: {x} builds an own container (max-width/width + auto margin) – use .l-container / .l-container-fluid / .l-container-full (a repeating or special layout may stay an own CSS grid, an own container may not)")
         for x, pr in content_gap_rules(css): F.append(f"component {cid}: {x} sets {'/'.join(pr)} on .l-content-container – " + GAP_MSG)
-        icon_field_checks(f"component {cid}", soup, css, F, W)
+        icon_field_checks(f"component {cid}", soup, css, F, W, ICON_KINDS)
         if contract and not soup.select(".l-container, .l-container-fluid, .l-container-full"):
             W.append(f"component {cid}: no .l-container / .l-container-fluid / .l-container-full – a section sits in a platform container (spec change 39)")
         elif soup.select(".l-container, .l-container-fluid, .l-container-full"): n_cont += 1
@@ -841,6 +928,7 @@ def platform_checks(pkg, sm, st, comps, tokens_root, F, W, ok):
     if "buttons" in st:
         button_buttons_checks(st, ver, bool(contract), dark_types, tokens_root, F, W)
     ok.append(f"platform classes {ver}: {n_btn} buttons (.c-btn), {n_cont} of {len(comps)} components in a platform container")
+    if ICON_KINDS: ok.append(f"icon fields: {ICON_KINDS.get('library', 0)} to the icon library (one colour), {ICON_KINDS.get('code', 0)} as Code (the svg of the design, unchanged)")
 
 HEX6 = r"#[0-9a-fA-F]{6}"
 PALETTE_SETTINGS = ("h", "s", "l", "dark-amount", "darkness", "dark-angle", "dark-saturation",
@@ -1198,6 +1286,8 @@ def main(pkg):
         if k not in st: F.append(f"stylesheet.json lacks '{k}'")
     if isinstance(st.get("fonts_source"), str): W.append("stylesheet.json → fonts_source is a string; use an object {\"type\": \"google\", \"url\": \"…\"}")
     tokens = stylesheet_roles(pkg, st, F, W, ok)
+    body_size_checks(pkg, st, F, W, ok)
+    svg_case_checks(pkg, F)
     english_stylesheet_names(st, W)
     media = {m.get("id"): m for m in media_l}; albums = {a["slug"] for a in sm["albums"]}
     if len(media) != len(media_l): F.append("media.json: duplicate ids")

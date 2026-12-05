@@ -23,7 +23,7 @@ The scripts need Python 3 with `beautifulsoup4` (`node` for the JS syntax check)
 |---|---|
 | `skills/sitemanager-import/SKILL.md` | the workflow |
 | `skills/sitemanager-import/references/` | spec summary, fields and markers, effect contract, the 18 migration rules, naming rule, manual checklist |
-| `skills/sitemanager-import/scripts/` | `extract_fields`, `build_preview`, `check_package`, `check_migration`, `make_zip`, `expected_result` |
+| `skills/sitemanager-import/scripts/` | `extract_fields`, `build_preview`, `check_package`, `check_migration`, `make_zip`, `expected_result`, `rebase_rem` |
 | `skills/sitemanager-import/assets/base.js` | the sitewide reveal observer |
 
 ## Versions

@@ -84,7 +84,18 @@ def src_to_media(src, idx):
     p = os.path.normpath(re.sub(r"^(\.\./)+", "", src))
     return "media:" + idx[p] if p in idx else None
 
-def inner(el): return "".join(str(c) for c in el.contents).strip()
+SVG_CASE = ("viewBox", "preserveAspectRatio", "gradientUnits", "gradientTransform", "patternUnits", "patternTransform", "clipPathUnits",
+            "maskUnits", "maskContentUnits", "markerWidth", "markerHeight", "refX", "refY", "stdDeviation", "textLength", "pathLength", "spreadMethod")
+SVG_TAGS = ("linearGradient", "radialGradient", "clipPath", "feGaussianBlur", "foreignObject", "textPath")
+
+def svg_case(s):
+    """The HTML parser lowercases attribute and tag names; SVG needs camelCase (viewBox, not viewbox) for an XML parser such as the icon library."""
+    if "<svg" not in s: return s
+    for a in SVG_CASE: s = re.sub(r"(<[a-zA-Z][^<>]*?\s)" + a.lower() + r"(\s*=)", lambda m: m.group(1) + a + m.group(2), s)
+    for t in SVG_TAGS: s = re.sub(r"(</?)" + t.lower() + r"(?=[\s>/])", r"\g<1>" + t, s)
+    return s
+
+def inner(el): return svg_case("".join(str(c) for c in el.contents).strip())
 
 TAG_LEVELS = ["h1", "h2", "h3", "h4", "h5", "h6"]
 
@@ -109,7 +120,7 @@ def field_of(el, idx, err, cid):
         ref = src_to_media(el.get("src", "") or (el.find("source") or {}).get("src", ""), idx)
         if not ref: err.append(f"{cid}: {el.name} without a media item in media.json")
         return el.name, ref, {}
-    if el.name == "svg": return "icon", str(el), {}
+    if el.name == "svg": return "icon", svg_case(str(el)), {}
     if el.name == "img":
         ref = src_to_media(el.get("src", ""), idx)
         if not ref: err.append(f"{cid}: image without a media item in media.json: {el.get('src')}")
