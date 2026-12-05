@@ -7,7 +7,7 @@
       "name": "sitemanager-import",
       "source": "./",
       "description": "Build and check a SiteManager import package (spec sm-package/2).",
-      "version": "2.0.0-beta.12",
+      "version": "2.0.0-beta.13",
       "category": "web"
     }
   ]

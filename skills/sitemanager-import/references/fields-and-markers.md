@@ -49,7 +49,7 @@ The import turns `component.html` into a SiteManager code component: the **root*
 | `text` | `data-sm-field` on an element without block children | **short labels only**: headings, eyebrows, button and link texts, a price, a phone number, an e-mail address, an address line, labels in lists ([Running text is rich text](#running-text-is-rich-text)); inline `<em> <strong> <br> <small> <span> <a>` allowed; in `h1–h6`, `div`, `span`, `li`, `td`… **Not on a `<p>`** (no inline editing in the platform) |
 | `richtext` | `data-sm-field` on a **`<div>`** containing blocks (`p`, `ul`, `ol`, `h3`, `h4`, `blockquote`), or a div with `data-sm-type="richtext"` | **every piece of running text**, also a single paragraph: `<div class="… field-text" data-sm-field="text"><p>…</p></div>`; only on a `div`, never on `p`, `h*`, `span`, `a`, inside an `<a>` or in an attribute; optional `editor` in `component.json` ([Running text is rich text](#running-text-is-rich-text)). A div with only inline content is a `text` field |
 | `image` | `data-sm-field` on `<img>` | `src` must be a `url` or `file` of a media item; value becomes `media:<id>`; album from `component.json → albums` |
-| `link` | `data-sm-field` on `<a>` (the `href`) | the visible text is a separate `text` field inside it (`<name>_text`); internal path, external URL, `tel:`, `mailto:`. In the HTML an internal link is a path (the preview works); `extract_fields.py` writes it as **`page:<slug>`** (or `page:<slug>#<anchor>`) in `default` and the placements. A document: `media:<id>` (type `file`). **A link to a page is always a field**: the import does not rewrite paths in fixed HTML (logo link in the footer: `logo_link`) |
+| `link` | `data-sm-field` on `<a>` (the `href`) | the visible text is a separate `text` field inside it (`<name>_text`); internal path, external URL, `tel:`, `mailto:`. In the HTML an internal link is a path (the preview works); `extract_fields.py` writes it as **`page:<slug>`** (or `page:<slug>#<anchor>`) in `default` and the placements. A document: `media:<id>` (type `file`; spec change 55 c): put the pdf/docx/xlsx/pptx in `files/` with a `media.json` item and write the package path as `href` (`../../files/<name>.pdf`, so the preview works); `extract_fields.py` writes `media:<id>`. Never a link to a document on the old site (it goes away; `check_package.py` warns). **A link to a page is always a field**: the import does not rewrite paths in fixed HTML (logo link in the footer: `logo_link`) |
 | `option` | `data-sm-field` + `data-sm-options="a\|b\|c"` on the element whose **class** switches; or `data-sm-option="<name>"` + `data-sm-options` (+ `data-sm-option-attr="data-…"` for an attribute) on any element, also next to its `data-sm-field` ([Content as a list of blocks](#content-as-a-list-of-blocks)); a heading level: `data-sm-tag="h1\|…\|h6"` → `<field>_level` | value = the option present in the class list, the value of the attribute, or the tag |
 | `color` | `data-sm-field` + `data-sm-color="<value>"` on the element that sets a CSS variable in `style` (`data-sm-color="--red-deep" style="--band: var(--red-deep)"`) | **preferably a token of `stylesheet.json → colors[]`** (`--red-deep` or `var(--red-deep)`): the import links the field to that colour scale (shade 500) or swatch of the Color Palette, so it follows the palette; a `#RRGGBB` value stays a fixed colour. A token that is not in `colors[]` is an error |
 | `video` / `audio` | `data-sm-field` on `<video>` / `<audio>` (`src` or `<source>`) | media item required; video poster = a separate `image` field |
@@ -85,6 +85,8 @@ Rules for every icon svg:
 [data-sm-comp="services"] .card:hover .i-water .drop{animation:services-drop 1.3s ease infinite}
 ```
 
+**The CMS shows an icon field as a list with limit 1** with the block types Icon (icon library) / Image (svg) / Code (svg): the import builds that list itself (spec change 55 a). Keep `data-sm-field="icon"` on the svg; never write such a list by hand for an icon.
+
 An icon font is allowed when the design has one, but through global classes in `base.css` (`<i class="…">`), never as a field type.
 
 **Coloured words** in a `text` or `richtext` value: `<span data-sm-text-color="--red">vandaag</span>` with a token from `stylesheet.json → colors[]` that has `editor`. The import turns it into a text-editor colour the client can change. Do not use a one-off class or inline `style` for this.
@@ -111,6 +113,19 @@ The platform button `.c-btn` (`data-button-type` primary/secondary/text, optiona
 ```
 
 A field inside a repeater item belongs to the item (`hours.day`), not to the component.
+
+### Choice between media types
+
+Spec change 55 a. When the client may choose between media types for one place (an image **or** a video in the hero, a photo **or** an embedded map), write a repeater with **`data-sm-max="1"`** and one block type per option; the first item is the default, the others are templates (`extract_fields.py` keeps only the first row as the value, the preview hides the other items). Never two media fields side by side: both render, also when one is empty (`check_package.py` warns for an `image` and a `video` field in one block, a poster or fallback of the video aside). The repeater is the image block of the component (spec change 50).
+
+```html
+<div class="hero__media" data-sm-block="media" data-sm-repeater="media" data-sm-max="1">
+  <div class="hero__item" data-sm-item="image"><img data-sm-field="image" src="../../media/home/hero.webp" alt="…" width="1920" height="1280"></div>
+  <div class="hero__item" data-sm-item="video"><video data-sm-field="video" src="../../video/hero.mp4" muted loop playsinline></video></div>
+</div>
+```
+
+Icons are the exception: an `icon` field stays one field, the import makes the list (see [Icons](#icons)).
 
 ## Running text is rich text
 
@@ -342,6 +357,14 @@ Ids **inside** a component may stay (`<nav id="menu">` with `aria-controls="menu
 
 - **Headings in a coloured component without `data-theme`**: the platform colours `h1`–`h6` for the theme around the component (light) and that wins over the inherited colour. A component that sets its own text colour (e.g. a background that changes from light to dark while scrolling) also sets the colour of its headings: `[data-sm-comp="day"] :is(h2,h3){color:inherit}`.
 - **Hover and focus**: the platform loads `normalize.css` (`a:hover { text-decoration: underline }`) and the CMS view Bootstrap 4 (`.btn:hover { color: #212529 }`). Every `:hover` / `:focus-visible` of a button or link sets **`color` and `text-decoration`** itself (`color: inherit` keeps the colour it had): `.button:hover, .button:focus-visible { color: var(--white); text-decoration: none; … }`.
+- **Headings are `position: relative`** (global stylesheet: `body h1…h6 { position: relative }`). A card that is clickable as a whole through the link in its heading (`.card h3 a::after { content: ""; position: absolute; inset: 0 }`) sets **`position: static` on the heading**, otherwise the link covers only the heading (spec change 55 b; `check_package.py` warns; the preview has the same rule):
+
+```css
+[data-sm-comp="services"] .card{position:relative}
+[data-sm-comp="services"] .card h3{position:static}
+[data-sm-comp="services"] .card h3 a::after{content:"";position:absolute;inset:0;border-radius:inherit}
+```
+
 - **No Bootstrap 4 class names** (`btn`, `card`, `lead`, `row`, `container`, `badge`, `nav`, `navbar`, `alert`, `table`, `col-*`, `d-*`, `text-*`, `bg-*`, …): in the CMS view they get Bootstrap's style. Own names: `.button`, `.button--line`, `.service-card`, `.intro`.
 
 ## Labels in the CMS form

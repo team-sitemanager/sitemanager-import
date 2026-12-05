@@ -462,5 +462,9 @@
   "--ui_margin",
   "--visual-border-radius",
   "--width"
- ]
+ ],
+ "global_rules": {
+  "headings_position": "body h1, body h2, body h3, body h4, body h5, body h6 { position: relative } – a stretched link in a heading needs position: static on the heading (spec change 55 b)",
+  "container": "--container-width = content width + 2 × --container-gutter (max-width of .l-container); set by the import from stylesheet.json → container (spec change 54)"
+ }
 }

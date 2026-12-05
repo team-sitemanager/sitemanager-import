@@ -37,9 +37,11 @@ media.json
 - [ ] `id` starts with `<album>/`; the album exists in `sm-package.json → albums`
 - [ ] every `file`, `generation` and `variants` path exists; video mp4 ≤ 100 MB with a `poster`; audio and documents ≤ 30 MB
 - [ ] every `media:<id>` anywhere in the package exists in media.json; unused items are explained in the report
+- [ ] documents (pdf, docx, xlsx, pptx) of the old site are in `files/` as type `file` and linked as `media:<id>`; no link to a document on another site (spec change 55 c)
 
 stylesheet.json
 - [ ] has `colors`, `fonts`, `fonts_source` (object with `url`), `scale`, `buttons`, `base_css`, `base_js`; every colour value equals its token in `:root` of base.css
+- [ ] `container` = the content width and the gutter of `.l-container` in the design (`width`, `gutter`, optional `gutter_tablet`/`gutter_mobile`; px or rem); no `spacing.container` (spec change 54)
 - [ ] the body text is **1rem** (`scale.body` 1rem + `size_px`; `body{font-size:1rem}`; no font-size on `html`/`:root`) and every rem in `base.css` and `component.css` is relative to it (spec change 52)
 - [ ] every type in `buttons[]` has `padding` (vertical + horizontal, preferably `em`), `radius` and, for an outline button, `border` (`<width> solid <colour>`); colours a token, hex, `rgb()/hsl()`, `transparent` or `currentColor`
 - [ ] roles: if any colour has `palette`, there is exactly one `primary` and one `secondary`, and no family twice; `editor` is `light`/`dark` (or a list); `surface` at most one `dark` and one `light`, only with palette roles; `editor_defaults` uses tokens from `colors[]`; `fonts[].use` is heading/body/accent; `breakpoints` are numbers
@@ -54,6 +56,7 @@ Components
 - [ ] no `<script>`, `<style>`, `on*=`, `javascript:`, `<?`; tags balanced
 - [ ] every selector in component.css starts from the root (`#<root id>` / `[data-sm-comp="<id>"]`); page-wide rules (html/body) are in base.css
 - [ ] no `id` on the root (anchor = `data-sm-anchor`); CSS (component and base.css) and JS never select on an id, only `[data-sm-comp]` and classes; no `>`/`+`/`~` between two components
+- [ ] a card made clickable by its heading link (`a::after` absolute + inset) has `position: static` on the heading (spec change 55 b); a choice between image and video is a repeater with `data-sm-max="1"` and one item type per option, never two media fields side by side (spec change 55 a)
 - [ ] `component.json → name` short (≤ ±30 characters), the explanation in `description`
 - [ ] every content component has `ai_instructions`: English plain ASCII text, `Purpose:` / `Usage Context:` / `* Use when:` (3–5 `  - ` bullets) / `* Do not use when:` (2–4) / `Building Instructions:` (2–5), ≤ 320 words, no client/brand/domain, no current texts, no classes/ids/CSS; or exactly `do_not_use`; none on header/footer
 - [ ] every section, band or card with a dark/coloured background and light text has `data-theme="dark"`; a light surface with text inside it `data-theme="light"`

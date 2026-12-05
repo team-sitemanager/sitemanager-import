@@ -61,6 +61,10 @@ def main(pkg):
     uses = [f"{f['use']} = {f['family']}" for f in st["fonts"] if f.get("use")]
     if uses: w("- [ ] font roles: " + ", ".join(uses))
     w("- [ ] fonts: " + ", ".join(f"{f['family']} {f.get('weights', '')}" for f in st["fonts"]) + (f" ({st['fonts_source'].get('type', 'source')})" if isinstance(st.get("fonts_source"), dict) else ""))
+    ct = st.get("container")
+    if isinstance(ct, dict) and ct.get("width") and ct.get("gutter"):
+        w(f"- [ ] container (spec change 54): `--container-width` = {ct['width']} + 2 × {ct['gutter']}, `--container-gutter` = {ct['gutter']}"
+          + "".join(f", {k.split('_')[1]} {ct[k]}" for k in ("gutter_tablet", "gutter_mobile") if ct.get(k)) + "; sections as wide as in the preview")
     w(f"- [ ] `{st.get('base_css')}` and `{st.get('base_js')}` sitewide (reveal works: sections with `.reveal` appear)")
     w("\n### Media (import step D)")
     site = sm.get("site") or {}
@@ -76,7 +80,7 @@ def main(pkg):
     w("\n| Media id | Type | From | Size | SEO name | Used in |\n|---|---|---|---|---|---|")
     for m in media:
         frm = f"package `{m['file']}`" if m.get("file") else "url"
-        if m.get("source_url"): frm += " (made smaller from the original url)"
+        if m.get("source_url"): frm += " (downloaded from the old site)" if m.get("type") == "file" else " (made smaller from the original url)"
         size = f"{m.get('width')}×{m.get('height')}" if m.get("width") and m.get("height") else "?"
         w(f"| `{m['id']}` | {m['type']} | {frm} | {size} | {m.get('seo_name', '–')} | {'; '.join(map(str, m.get('used_in') or [])) or '– (album only)'} |")
     w("")

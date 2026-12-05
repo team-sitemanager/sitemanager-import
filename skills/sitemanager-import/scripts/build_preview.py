@@ -9,6 +9,7 @@ The platform classes (spec change 39: .l-container, .l-grid, .c-btn, …) belong
 package does not contain: the preview puts an approximation in front of base.css (assets/platform-preview-v<platform_classes>.css +
 the buttons generated from stylesheet.json → buttons[]). It is for the preview only, never part of the package or the import.
 The root font size is the body text of the design, as on the platform (spec change 52): html { font-size: scale.body.size_px }.
+The container width comes from stylesheet.json → container (spec change 54): --container-width = width + 2 × gutter.
 Optional lighter image for the preview only: preview/assets/<stem>-<width>.webp is used instead of a
 package image ../../<path>/<stem>.<ext> (width/height scaled).
 Every <ul data-sm-menu> gets the menu of sm-package.json → menu in the markup of the platform's [:swmenu:]
@@ -92,6 +93,19 @@ def root_css(st):
         print("note: stylesheet.json → scale.body.size_px is missing; the preview uses a 16 px root"); px = 16
     return f"/* root = body text of the design (preview; the platform sets it from scale.body.size_px) */\nhtml{{font-size:{px}px}}"
 
+def container_css(st):
+    """--container-width / --container-gutter from stylesheet.json → container (spec change 54), as the import sets them on the platform:
+    --container-width = width + 2 × gutter; gutter_tablet / gutter_mobile in the platform breakpoints (992 / 576 px)."""
+    c = st.get("container")
+    if not isinstance(c, dict) or not c.get("width") or not c.get("gutter"): return ""
+    bp = st.get("breakpoints") or {}
+    tab, mob = bp.get("tablet", 992), bp.get("mobile", 576)
+    out = [f"/* container from stylesheet.json (preview; the import sets these platform variables) */",
+           f":root{{--container-gutter:{c['gutter']};--container-width:calc({c['width']} + 2 * var(--container-gutter))}}"]
+    if c.get("gutter_tablet"): out.append(f"@media (max-width:{tab - 0.02}px){{:root{{--container-gutter:{c['gutter_tablet']}}}}}")
+    if c.get("gutter_mobile"): out.append(f"@media (max-width:{mob - 0.02}px){{:root{{--container-gutter:{c['gutter_mobile']}}}}}")
+    return "\n".join(out)
+
 def platform_css(sm, st):
     """Preview-only stand-in for the platform's global stylesheet classes of the boilerplate version in sm-package.json → platform_classes."""
     ver = sm.get("platform_classes")
@@ -126,7 +140,7 @@ def main(pkg, page="home"):
             tag = tag.replace(ow.group(0), f' width="{w}"').replace(oh.group(0), f' height="{round(int(oh.group(1)) * w / int(ow.group(1)))}"')
         return tag
     MENU = menu_html(sm)
-    css, head_h, main_h, foot_h, js_comp, effects = [root_css(st), platform_css(sm, st), read(os.path.join(pkg, st.get("base_css", "base.css")))], [], [], [], [], []
+    css, head_h, main_h, foot_h, js_comp, effects = [root_css(st), platform_css(sm, st), container_css(st), read(os.path.join(pkg, st.get("base_css", "base.css")))], [], [], [], [], []
     lay = sm.get("layout") or {}
     order = [{"component": "components/" + c, "type": "header"} for c in lay.get("header", [])] + \
             [pl for pl in pag["components"] if pl.get("type") not in ("header", "footer")] + \
@@ -136,6 +150,10 @@ def main(pkg, page="home"):
         h = read(os.path.join(cdir, comp["files"]["html"]))
         h = re.sub(r'<(?:img|video|source|audio)\b[^>]*\ssrc="\.\./\.\./([^"]+)"[^>]*>', lighter, h)  # package paths → paths from preview/
         h = h.replace('poster="../../', 'poster="../')
+        h = h.replace('href="../../', 'href="../')   # a document of the package (files/…, spec change 55 c)
+        for mx in sorted(set(re.findall(r'data-sm-max="(\d+)"', h))):   # items beyond the limit are templates only (spec change 55 a)
+            r_ = f'[data-sm-max="{mx}"] > [data-sm-item]:nth-child(n+{int(mx) + 1}){{display:none}}'
+            if r_ not in css: css.append(r_)
         h = fill_menus(h, MENU)
         for integ in sm.get("integrations", []):
             if integ.get("type") == "embed":

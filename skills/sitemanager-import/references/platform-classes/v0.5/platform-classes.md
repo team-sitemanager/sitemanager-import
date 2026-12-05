@@ -32,6 +32,7 @@ Section skeleton (from the boilerplate's own components):
 | Class | Meaning |
 |---|---|
 | `.l-container` | centred, `max-width: var(--container-width)`, side padding `var(--container-gutter)` |
+| | **Width** (spec change 54): `--container-width` = the content width + 2 × the gutter (`max-width` of `.l-container`, box-sizing border-box), `--container-gutter` = the side padding. The package sets both through `stylesheet.json → container: {"width", "gutter", "gutter_tablet"?, "gutter_mobile"?}` (the import writes them, also in the breakpoints 992 / 576 px); never set them in `base.css` |
 | `.l-container-fluid` | full width with the gutter |
 | `.l-container-full` | full width, no gutter (heroes, bands) |
 | `.l-grid-wrapper` | container-query context (`grid`); breakpoints of the grid are container queries (< 768 px tablet, < 480 px mobile in the CSS) |
@@ -82,6 +83,7 @@ Fields: a button stays two fields in the package (`<name>_link` + `<name>_text`)
 ## 3. Text, headings, theme
 
 - Headings are the plain elements `h1`–`h6` (typography from the stylesheet; `--font-headings`, `--font-body`, scale tokens `--font-scale--up-N` / `--down-N`). Do not add heading classes.
+- **Headings are `position: relative`** (global stylesheet: `body h1, body h2, … body h6 { position: relative }`). A card that is clickable as a whole through the link in its heading (stretched link: `.card h3 a::after { content: ""; position: absolute; inset: 0 }`) must set **`position: static` on the heading** (`.card h3 { position: static }`), otherwise the `::after` covers only the heading (spec change 55 b). The card itself is `position: relative`.
 - Body text: `<div class="c-text">` (text fields on a `div`, never `<p>`, as in the existing spec rule). Section title helper `.c-title`.
 - Theme: `data-theme="light"` / `"dark"` on the section root (already a spec rule, change 28); `dark` and `light` also exist as classes in the CSS; use the attribute. Buttons and headings colour themselves from it.
 - Radius, shadow, spacing, colour tokens (use these in the component CSS instead of literal values):
@@ -119,3 +121,5 @@ Platform-internal (never use in a component): `.c-stylesheet*` and `.s-styleshee
 6. **Fields.** A button stays two fields: `<name>_link` on the `<a class="c-btn">` and `<name>_text` on the `<span class="c-btn__label">`.
 7. **Checks.** `check_package.py` reads `platform_classes` and applies these rules: warning for an own button class, an own container (`max-width` + `margin: auto`) or a class of the legacy list; error for `gap`/`row-gap` on `.l-content-container` without `--gap` (spec change 51), an override of `.c-btn` properties, `data-button-mode`, an unknown `data-button-type` and a `buttons[]` item without a valid `type`. An unknown version (no folder here) skips the class checks with a warning.
 8. **Forms** (spec change 43). A form is `<form data-sm-form="<name>">`; the import replaces its field markup with the platform templates (`div.s-field__wrapper.s-field__input|__textarea|__select` with `style="--width: N%"`, `input.s-input` / `textarea.s-textarea` / `select.s-select` before `label.s-label`; `div.s-group__radio|__checkbox > div.s-radio__opts|s-checkbox__opts.s-flexdir--col|--row`; `div.s-field__wrapper.s-field__submit > button.c-btn[type=submit]`; `div.s-form__msg`). Only the classes of the `<form>` element survive. Write the preview in that markup and style forms only through these classes (scoped from the component root, via an own class on the `<form>`); never restyle the submit `.c-btn`.
+9. **Stretched links** (spec change 55 b). A heading whose link covers the whole card with `a::after { position: absolute; inset: 0 }` gets `position: static` (the platform makes every heading `position: relative`). `check_package.py` warns when it is missing.
+10. **Container width** (spec change 54). The width of `.l-container` comes from `stylesheet.json → container` (content width + gutter), not from `base.css` or the component CSS.

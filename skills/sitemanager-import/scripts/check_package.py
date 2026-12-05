@@ -26,6 +26,9 @@ image and content in separate blocks (spec change 50): blocks may lie deeper tha
 hold only the blocks, an image/video field next to other fields or a repeater in one block (warning).
 1rem = the body text (spec change 52): scale.body 1rem + size_px, no font-size on html/:root, body { font-size: 1rem }; buttons[] padding
 (1–2 lengths, em preferred), radius and border (<width> solid <colour>), colours also rgb()/hsl(); svg values with camelCase attributes (viewBox).
+Container width (spec change 54): stylesheet.json → container {width, gutter, gutter_tablet?, gutter_mobile?} in px/rem, no spacing.container.
+Spec change 55: a stretched link (a::after absolute + inset) in a heading without position:static (warning), an image and a video field in one
+block instead of a repeater with data-sm-max="1" (warning), links to a document (pdf/docx/xlsx/pptx) on another site (warning).
 Output: ✓ passed checks, ⚠ warnings, ✗ errors. Exit code 1 if there are errors."""
 import json, os, sys, re, subprocess, glob, shutil, html as htmlmod
 from bs4 import BeautifulSoup
@@ -778,6 +781,88 @@ def body_size_checks(pkg, st, F, W, ok):
             F.append(f"base.css: body {{ font-size: {fs.group(1).strip()} }} – the body text is 1rem (run scripts/rebase_rem.py)")
     if m and m.group(2) == "rem" and float(m.group(1)) == 1: ok.append(f"body text 1rem = {px if isinstance(px, (int, float)) else 16} px (root size on the platform)")
 
+
+# ---------- container width (spec change 54), stretched links, media choice and documents (spec change 55) ----------
+CONT_LEN_RE = re.compile(r"\s*\d*\.?\d+(px|rem)\s*")
+CONTAINER_KEYS = ("width", "gutter", "gutter_tablet", "gutter_mobile")
+
+def container_checks(st, F, W, ok):
+    """stylesheet.json → container: the content width and the side space of .l-container in the design (spec change 54); the import sets
+    --container-width (= width + 2 × gutter) and --container-gutter, also in the breakpoints of the platform."""
+    sp = st.get("spacing")
+    if isinstance(sp, dict) and "container" in sp:
+        W.append("stylesheet.json → spacing.container is gone (spec change 54): give the width as stylesheet.json → container {\"width\", \"gutter\"} and drop spacing.container")
+    c = st.get("container")
+    if c is None:
+        W.append("stylesheet.json → container is missing: the import keeps the platform's default container width – give the content width and the gutter of the design, e.g. {\"width\": \"73.412rem\", \"gutter\": \"1.176rem\"} (spec change 54)"); return
+    if not isinstance(c, dict): F.append("stylesheet.json → container must be an object {\"width\", \"gutter\", \"gutter_tablet\"?, \"gutter_mobile\"?} (spec change 54)"); return
+    for k in c:
+        if k not in CONTAINER_KEYS: F.append(f"stylesheet.json → container.{k}: unknown key ({', '.join(CONTAINER_KEYS)})")
+    for k in CONTAINER_KEYS:
+        if k not in c:
+            if k in ("width", "gutter"): F.append(f"stylesheet.json → container.{k} is missing (a length in px or rem; spec change 54)")
+            continue
+        if not (isinstance(c[k], str) and CONT_LEN_RE.fullmatch(c[k])): F.append(f"stylesheet.json → container.{k} = {c[k]!r}: a length in px or rem (rem = the body text), e.g. \"73.412rem\"")
+    if all(isinstance(c.get(k), str) and CONT_LEN_RE.fullmatch(c[k]) for k in ("width", "gutter")):
+        px = (st.get("scale") or {}).get("body", {}).get("size_px", 16) if isinstance((st.get("scale") or {}).get("body"), dict) else 16
+        to_px = lambda v: float(re.sub(r"[a-z]+", "", v)) * (px if v.strip().endswith("rem") else 1)
+        w, g = to_px(c["width"]), to_px(c["gutter"])
+        if not 600 <= w <= 2400: W.append(f"stylesheet.json → container.width = {c['width']} ({w:.0f} px): the width of the content without the gutters – unusual (600–2400 px)")
+        ok.append(f"container: content {c['width']} + gutter {c['gutter']} (--container-width {w + 2 * g:.0f} px)" + (f", tablet {c['gutter_tablet']}" if c.get("gutter_tablet") else "") + (f", mobile {c['gutter_mobile']}" if c.get("gutter_mobile") else ""))
+
+DYN_PSEUDO = re.compile(r"::?(after|before)\b|:(hover|focus|focus-visible|focus-within|active|visited|link|target)\b")
+
+def _select(soup, sel):
+    try: return soup.select(DYN_PSEUDO.sub("", sel).strip() or "*")
+    except Exception: return []
+
+def stretched_link_checks(where, soup, css, base, W):
+    """A link in a heading that covers its card with ::after/::before {position:absolute; inset:0} needs position:static on the heading:
+    the global stylesheet sets body h1…h6 {position:relative}, so the link would only cover the heading (spec change 55 b)."""
+    rules = list(css_rules(base)) + list(css_rules(css))
+    static = {id(e) for sl, d in rules if d.get("position", "").split()[:1] == ["static"] for x in sl for e in _select(soup, x)}
+    done = set()
+    for sl, d in css_rules(css):
+        if d.get("position", "").split()[:1] != ["absolute"]: continue
+        cover = "inset" in d or all(k in d for k in ("top", "left", "right", "bottom")) or all(k in d for k in ("top", "left", "width", "height"))
+        if not cover: continue
+        for x in sl:
+            if not re.search(r"::?(after|before)\s*$", x): continue
+            for a in _select(soup, x):
+                if a.name != "a": continue
+                h = a.find_parent(re.compile(r"^h[1-6]$"))
+                if h is None or id(h) in static or (x, h.name) in done: continue
+                done.add((x, h.name))
+                W.append(f"{where}: {x} stretches the link over its card, but the {h.name} around it has no position:static – the platform sets "
+                         f"body h1…h6 {{position:relative}}, so the link covers only the heading; add position:static to the heading (spec change 55 b)")
+
+def media_choice_checks(where, soup, W):
+    """An image field and a video field side by side both render (also empty): a choice between media types is a repeater with
+    data-sm-max="1" and one item type per option (spec change 55 a)."""
+    for v in soup.find_all("video", attrs={"data-sm-field": True}):
+        box = v.find_parent(attrs={"data-sm-item": True}) or v.find_parent(attrs={"data-sm-block": True})
+        if box is None: continue
+        own = lambda e: (e.find_parent(attrs={"data-sm-item": True}) or e.find_parent(attrs={"data-sm-block": True})) is box
+        imgs = [i for i in box.find_all("img", attrs={"data-sm-field": True}) if own(i)]
+        if imgs:
+            W.append(f"{where}: image field '{imgs[0]['data-sm-field']}' and video field '{v['data-sm-field']}' in the same block – both render, also when one is empty. "
+                     f"If the client chooses one: a repeater with data-sm-max=\"1\" and the item types image / video (spec change 55 a); a poster or fallback of the video may stay")
+
+DOC_URL_RE = re.compile(r"https?://[^\s\"'<>()]+?\.(?:pdf|docx?|xlsx?|pptx?)(?=[?#\"'\s<>)]|$)", re.I)
+
+def document_link_checks(pkg, media_l, W, ok):
+    """Documents (pdf, docx, xlsx, pptx) of the old site go into the package as media type 'file' (files/), the link is media:<id> (spec change 55 c)."""
+    files = glob.glob(os.path.join(pkg, "components", "*", "component.html")) + glob.glob(os.path.join(pkg, "components", "*", "component.json")) + \
+            glob.glob(os.path.join(pkg, "pages", "*.json"))
+    for p in sorted(files):
+        t = open(p, encoding="utf-8").read(); hits = sorted({m.group(0) for m in DOC_URL_RE.finditer(t)})
+        if hits:
+            rel = os.path.relpath(p, pkg).replace(os.sep, "/")
+            W.append(f"{rel}: {len(hits)} link(s) to a document on another site ({hits[0][:80]}{' …' if len(hits) > 1 else ''}) – put the document in the package "
+                     f"(media.json type \"file\", file: files/<name>.pdf) and link it as media:<id> (spec change 55 c): the old site goes away")
+    docs = [m for m in media_l if isinstance(m, dict) and m.get("type") == "file"]
+    if docs: ok.append(f"documents: {len(docs)} in files/ (links media:<id>)")
+
 SVG_CASE = ("viewBox", "preserveAspectRatio", "gradientUnits", "gradientTransform", "patternUnits", "patternTransform", "clipPathUnits",
             "maskUnits", "maskContentUnits", "markerWidth", "markerHeight", "refX", "refY", "stdDeviation", "textLength", "pathLength", "spreadMethod")
 
@@ -886,6 +971,8 @@ def platform_checks(pkg, sm, st, comps, tokens_root, F, W, ok):
         for x in own_container_rules(css): W.append(f"component {cid}: {x} builds an own container (max-width/width + auto margin) – use .l-container / .l-container-fluid / .l-container-full (a repeating or special layout may stay an own CSS grid, an own container may not)")
         for x, pr in content_gap_rules(css): F.append(f"component {cid}: {x} sets {'/'.join(pr)} on .l-content-container – " + GAP_MSG)
         icon_field_checks(f"component {cid}", soup, css, F, W, ICON_KINDS)
+        stretched_link_checks(f"component {cid}", soup, css, base, W)
+        media_choice_checks(f"component {cid}", soup, W)
         if contract and not soup.select(".l-container, .l-container-fluid, .l-container-full"):
             W.append(f"component {cid}: no .l-container / .l-container-fluid / .l-container-full – a section sits in a platform container (spec change 39)")
         elif soup.select(".l-container, .l-container-fluid, .l-container-full"): n_cont += 1
@@ -1287,6 +1374,8 @@ def main(pkg):
     if isinstance(st.get("fonts_source"), str): W.append("stylesheet.json → fonts_source is a string; use an object {\"type\": \"google\", \"url\": \"…\"}")
     tokens = stylesheet_roles(pkg, st, F, W, ok)
     body_size_checks(pkg, st, F, W, ok)
+    container_checks(st, F, W, ok)
+    document_link_checks(pkg, media_l, W, ok)
     svg_case_checks(pkg, F)
     english_stylesheet_names(st, W)
     media = {m.get("id"): m for m in media_l}; albums = {a["slug"] for a in sm["albums"]}

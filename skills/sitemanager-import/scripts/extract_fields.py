@@ -234,7 +234,11 @@ def repeater_def(rep, idx, err, cid):
             for k, x in sd.items(): sub.setdefault(k, x)
             rows.append(row)
         d["fields"] = list(sub.values())
-    if rep.has_attr("data-sm-max"): d["max"] = int(rep["data-sm-max"])
+    if rep.has_attr("data-sm-max"):
+        d["max"] = int(rep["data-sm-max"])
+        # a choice between block types (spec change 55 a: data-sm-max="1" with an item per type, e.g. image / video): every item is a
+        # template, the value holds only the first max rows
+        rows = rows[:d["max"]]
     return d, rows
 
 def component_fields(html, idx, err, cid):
@@ -448,9 +452,13 @@ def walk_values(defs, vals, fn, where):
 
 HREF_RE = re.compile(r'href="(/[^"]*)"')
 
-def link_values(defs, vals, warn, where):
-    """Link fields → page:<slug>; internal links inside a text/richtext value too (spec change 48)."""
+def link_values(defs, vals, warn, where, idx=None):
+    """Link fields → page:<slug>, or media:<id> for a document (or other file) of media.json (spec change 55 c: the href in the HTML is
+    the package path, e.g. ../../files/attest.pdf, so the preview works); internal links inside a text/richtext value too (spec change 48)."""
     def fn(d, v, w):
+        if d["type"] == "link" and idx and isinstance(v, str) and v and not v.startswith(("/", "#", "tel:", "mailto:", "page:", "media:")):
+            ref = src_to_media(v, idx)
+            if ref: return ref
         if d["type"] == "link": return to_page(v, warn, w)
         if d["type"] in ("text", "richtext") and isinstance(v, str) and "href=" in v:
             return HREF_RE.sub(lambda m: 'href="' + to_page(m.group(1), warn, w) + '"', v)
@@ -518,7 +526,7 @@ def main(pkg):
         keep_meta(defs, comp.get("fields", []))
         block_labels(defs)
         option_defaults(defs, vals)
-        link_values(defs, vals, warn, cid)
+        link_values(defs, vals, warn, cid, idx)
         set_editors(defs, vals)
         set_albums(defs, comp.get("albums", {}))
         for d in defs: d["default"] = vals[d["name"]]

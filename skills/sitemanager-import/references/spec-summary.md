@@ -194,6 +194,14 @@ Spec change 52 (Q59). **1rem = the body text of the design**: the platform puts 
 
 Spec change 53 (Q60; replaces 51 b). An `icon` field keeps the svg of the design. The import picks the source: a one-colour svg without classes, ids, `style`, `var()` or animation elements → icon library; any other svg → the Code source of the field, published unchanged. Style the parts in `component.css`, scoped on `[data-sm-comp]`; no `id`, `<script>`, `on…=`, `javascript:`, `<foreignObject>`, `<iframe>/<object>/<embed>` or external `href`/`src` inside (errors); `viewBox` in camelCase (`fields-and-markers.md#icons`).
 
+### Container width
+
+Spec change 54 (Q61 d). `stylesheet.json → container: {"width": "73.412rem", "gutter": "1.176rem", "gutter_tablet"?, "gutter_mobile"?}` = the content width of `.l-container` in the design (without the sides) and the space at the sides, in px or rem (rem = the body text). The import sets the platform variables `--container-width` (= width + 2 × gutter, the `max-width` of `.l-container`) and `--container-gutter`, with the tablet/mobile gutter in the platform breakpoints (992 / 576 px). `spacing.container` is gone. `check_package.py`: errors for an invalid width/gutter or an unknown key, warnings without `container` (the platform default stays) and for `spacing.container`. The preview uses the same values.
+
+### Media choice, stretched links, documents
+
+Spec change 55 (Q61). (a) A choice between media types (image or video) is a repeater with `data-sm-max="1"` and one block type per option, never two media fields side by side; an `icon` field stays one field (the import makes the list Icon / Image (svg) / Code (svg)) – `fields-and-markers.md#choice-between-media-types`. (b) The platform makes every heading `position: relative`: a heading whose link covers its card with `a::after { position: absolute; inset: 0 }` gets `position: static` (warning). (c) A document (pdf, docx, xlsx, pptx) of the old site goes into the package (`media.json` type `file`, `files/`), the link is `media:<id>`; a link to a document on another site is a warning.
+
 ### Running text and the text editor
 
 Spec change 48 (`fields-and-markers.md#running-text-is-rich-text`). Every piece of running text is `richtext` (`<div class="field-text" data-sm-field="text"><p>…</p></div>`, value HTML with `<p>`), also one paragraph: the block type `text`, intros, descriptions in cards, review texts, the introduction of a section. Short labels stay `text` (headings, eyebrows, button and link texts, price, phone, e-mail, an address line, labels in lists), and so does text inside an `<a>`.
@@ -254,7 +262,7 @@ A JSON array:
 
 - Required: `id` (= `<album>/<seo-name>`), `album`, `type` (`image` | `icon` | `video` | `audio` | `file`), `url` or `file`, `alt`, `origin` (`original` | `generated` | `client`), `used_in` (may be empty: then it is only imported into its album, and the check warns).
 - Optional: `width`, `height` (needed to check the size limits), `format`, `seo_name`, `description`, `quality_note` (e.g. "800 px: ask for a better photo"), `generation` (path to the prompt/origin json), `variants`, `poster` (video), `source_url` (with `file`: the original URL of an image that was downloaded and made smaller; information only, the import uses `file`).
-- Types and formats: `image` jpg, png, gif, webp, svg (an svg stays an image with its colours); `icon` svg (icon library); `video` mp4; `audio` mp3 (in `audio/`); `file` pdf, docx, xlsx, pptx (in `files/`).
+- Types and formats: `image` jpg, png, gif, webp, svg (an svg stays an image with its colours); `icon` svg (icon library); `video` mp4; `audio` mp3 (in `audio/`); `file` pdf, docx, xlsx, pptx (in `files/`; a document of the old site always goes into the package and is linked as `media:<id>`, spec change 55 c).
 - `url`: the import downloads the original in the background, one image per request. `file`: a file in the package (`media/<album>/…`, `logos/…`). Two items with the same `url` become one image in the library.
 - **Limits**: image ≤ 10 MB, longest side ≤ 4000 px, ≤ 25 megapixel (the server must be able to decode it; the import itself makes images max. 1920 px wide). Larger: the skill downloads it, makes it max. 1920 px wide and delivers it as `file` with `source_url`. Logos: svg, otherwise png ≤ ±1000 px wide. Video mp4 ≤ 100 MB with `poster: "media:<id>"` (and a separate image field in the component); audio and documents ≤ 30 MB.
 - Site logo and favicon: `sm-package.json → site` (see above). `used_in` `site:logo …` / `sitewide/favicon` stay as information and fallback.
@@ -298,7 +306,7 @@ A JSON array:
   "fonts_source": { "type": "google", "url": "https://fonts.googleapis.com/css2?family=…&display=swap" },
   "scale": { "body": { "font": "400 1rem/1.6 var(--sans)", "size_px": 17 }, "h1": { "size": "clamp(2.235rem, calc(1.5rem + 3vw), 4rem)", "line_height": "1.02" } },
   "buttons": [ { "type": "primary", "name": "Primair", "background": "var(--red)", "color": "#fff", "hover": { "background": "var(--red-deep)", "color": "#fff" }, "dark": { "background": "var(--red)", "color": "#fff", "hover": { "background": "var(--red-deep)", "color": "#fff" } }, "padding": ".75em 1.4em", "radius": "4px", "border": "2px solid currentColor", "focus": "…" } ],
-  "links": {}, "spacing": {}, "radius": {}, "motion": {}, "image_grade": null,
+  "links": {}, "spacing": {}, "container": { "width": "73.412rem", "gutter": "1.176rem" }, "radius": {}, "motion": {}, "image_grade": null,
   "breakpoints": { "mobile": 576, "tablet": 992, "desktop": 1200 },
   "base_css": "base.css", "base_js": "base.js"
 }
@@ -317,6 +325,7 @@ Required: `colors` (token, name, value, role), `fonts` (token, family, fallback,
 | `editor_defaults` | `{"light": {"text", "background"}, "dark": {"text", "background"}}` as tokens from `colors[]` | the fixed rows Default Text and Background of the text editor |
 | `fonts[].use` | `heading`, `body`, `accent` | the fonts for headings and body text (without `use`: `scale.h1.font` and `scale.body.font`) |
 | `breakpoints` | `{"mobile": 576, "tablet": 992, "desktop": 1200}` in px | global breakpoints (newer platform versions) |
+| `container` | `{"width", "gutter", "gutter_tablet"?, "gutter_mobile"?}` in px or rem (spec change 54) | `--container-width` (= width + 2 × gutter) and `--container-gutter` of the platform, also in the breakpoints |
 
 - **Colour scales and swatches**: only a colour with `palette` becomes a colour scale (family) of the Color Palette (shade 500 = exactly that colour, the platform calculates the other shades; max 10 families). **Every other colour with a `#RRGGBB` value becomes a swatch** `--color-swatch-<name>`: one exact value, no shades, **max 20**, not counted in the 10 families. Without any `palette` role only the colours with `editor`, `editor_defaults` or `surface` become a swatch (the platform AI sets the palette). Order for the 20 swatches: `editor`/`editor_defaults` colours first, then `surface`, then the rest; a colour with the same value as a family or an earlier swatch reuses that one. So: 2–4 roles (primary, secondary, optionally accent/neutral; never more than 10) and at most 20 other `#RRGGBB` colours. Drop near-duplicates (a line colour that is a tint of another colour) or write them as `rgba()`/`color-mix()` in the CSS; a colour without a `#RRGGBB` value is neither a family nor a swatch. White and black are the fixed text-editor colours.
 - **Swatch name** = the token without `--`: a-z, 0-9 and `-`, starting with a letter, max 30 characters (the import lowercases and replaces other characters). A name that ends with a setting of a colour scale (`-h`, `-s`, `-l`, `-dark-amount`, `-darkness`, `-dark-angle`, `-dark-saturation`, `-light-amount`, `-lightness`, `-light-angle`, `-light-saturation`) gets `-c` appended by the import (`--blue-l` → `--color-swatch-blue-l-c`): avoid such tokens (`--blue-light` is fine).
