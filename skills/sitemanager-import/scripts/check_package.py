@@ -13,6 +13,7 @@ header/footer only as layout components in sm-package.json → layout, colour sc
 #RRGGBB colour, max 20; swatch names), colour fields with a token of colors[],
 platform classes (spec change 39; contract of sm-package.json → platform_classes in references/platform-classes/): platform containers,
 buttons .c-btn with data-button-type, no own container or button class, stylesheet.json buttons[] with type/dark,
+every button type a component uses in buttons[] (own names a-z0-9_-, a line-height in at least one font; spec change 59),
 forms (spec change 43/44): <form data-sm-form> once per component, in a block, the field of type form (types, labels, options,
 exactly one email, recipient, texts per language, redirect), no action, no own submit JS, no external form in an iframe,
 content as a list of blocks (spec change 45): block types per repeater (the first item of each type is the template, every row has a
@@ -29,12 +30,31 @@ hold only the blocks, an image/video field next to other fields or a repeater in
 Container width (spec change 54): stylesheet.json → container {width, gutter, gutter_tablet?, gutter_mobile?} in px/rem, no spacing.container.
 Spec change 55: a stretched link (a::after absolute + inset) in a heading without position:static (warning), an image and a video field in one
 block instead of a repeater with data-sm-max="1" (warning), links to a document (pdf/docx/xlsx/pptx) on another site (warning).
+Detail templates and lists (spec change 57): collections[].detail.templates[] (one for now; the file in pages/ with "template",
+not in pages[]), values item:<key> (field exists, type fits; only on a detail template or in the row of a list, not in a repeater
+row), a component with item: values not on a regular page or in the layout, a list (data-sm-list + data-sm-collection) with
+exactly one row template, its settings (categories, filters, items, order field:<key> refer to existing keys), link values
+(page:, media:, item:link, full URL, mailto:, tel:, #anchor of a data-sm-anchor; a placeholder such as #facebook is an error).
+Collections (spec change 56): sm-package.json → collections[] (keys, field types, options, categories max 3 levels, filters, relations
+to a collection of the package, one collection page each) and every line of collections/<slug>.jsonl (valid JSON, unique key and slug,
+title, seo with detail pages, fields/categories/filters/relations exist, values per type, media:/album:/page: exist, related item keys
+exist in the file of the target collection); every error with file and line number.
+Load more, scroll and filters on the website (spec change 58, Q67): a load-more button data-sm-load-more and a filter bar
+data-sm-filterbar in the block of their list (outside the row) with a text field; filter groups data-sm-filter-group = a category
+with children, data-sm-filter-type buttons|buttons_multi|select, one template data-sm-filter-all (select: an <option> in a <select>),
+data-sm-logic and|or; navigation load_more without a button and without load_more_text (warning), a button without navigation
+load_more (warning), load_more/scroll on a detail template (warning), component JS that does not follow new items (warning);
+a fixed selection (items) on some placements of a list and a query on others (error, Q66 a).
+Q65: a list without order on a collection with order newest (warning: the import sorts by title); an option or colour field
+may take item:<key> of an options or text field of the collection, whose values must be valid class/attribute values (a-z0-9-);
+an item without a category in a collection with categories (warning: it is in no list; a collection without categories gets one
+default category from the import).
 Output: ✓ passed checks, ⚠ warnings, ✗ errors. Exit code 1 if there are errors."""
 import json, os, sys, re, subprocess, glob, shutil, html as htmlmod
 from bs4 import BeautifulSoup
 
 REQUIRED_FILES = ["sm-package.json", "stylesheet.json", "media.json", "base.css", "base.js", "design-log.md", "report.md", "preview/index.html", "effects/README.md"]
-SYSTEM_DIRS = {"pages", "components", "effects", "media", "logos", "video", "audio", "files", "preview"}
+SYSTEM_DIRS = {"pages", "components", "effects", "media", "logos", "video", "audio", "files", "preview", "collections"}
 MEDIA_TYPES = ("image", "icon", "video", "audio", "file")
 TYPE_EXT = {"image": {"jpg", "jpeg", "png", "gif", "webp", "svg"}, "icon": {"svg"}, "video": {"mp4"},
             "audio": {"mp3"}, "file": {"pdf", "docx", "xlsx", "pptx"}}
@@ -44,12 +64,12 @@ try:
     from PIL import Image
     Image.MAX_IMAGE_PIXELS = None
 except ImportError: Image = None
-FIELD_TYPES = {"text", "richtext", "embed", "image", "link", "option", "color", "video", "audio", "icon", "album", "repeater", "form"}
+FIELD_TYPES = {"text", "richtext", "embed", "image", "link", "option", "color", "video", "audio", "icon", "album", "repeater", "form", "list"}
 LEGACY = ("data-sm-veld", "data-sm-blok", "data-sm-integratie", "data-sm-keuze", "data-sm-kleur", "data-bron")
 MAX_BYTES = 60000
 TAG_LEVELS = ("h1", "h2", "h3", "h4", "h5", "h6")
 VOID_EL = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"}
-BASE_CSS = [""]   # base.css of the package (own button variants)
+BASE_CSS = [""]   # base.css of the package
 ICON_KINDS = {}   # icon fields: library (one colour) / code (the svg of the design)
 EDITORS = ("inline", "basic", "heading", "full")
 SENTENCE_RE = re.compile(r"[.!?…]\s+[A-ZÀ-ÖØ-Þ0-9€\"'“(]")
@@ -132,7 +152,7 @@ def block_layout(c, r, W_):
     for b in bl:
         reps = [x for x in b.find_all(attrs={"data-sm-repeater": True}) if not x.find_parent(attrs={"data-sm-repeater": True})]
         if b.has_attr("data-sm-repeater"): reps.append(b)
-        fl = [x for x in b.find_all(attrs={"data-sm-field": True}) if not x.find_parent(attrs={"data-sm-repeater": True}) and not b.has_attr("data-sm-repeater")]
+        fl = [x for x in b.find_all(attrs={"data-sm-field": True}) if not x.find_parent(attrs={"data-sm-repeater": True}) and not x.find_parent(attrs={"data-sm-list": True}) and not b.has_attr("data-sm-repeater")]   # an image in the row of a list stays in the row (spec change 57)
         media = [x for x in fl if types.get(x["data-sm-field"]) in ("image", "video") or (x["data-sm-field"] not in types and x.name in ("img", "video"))]
         other = [x for x in fl if x not in media and not x.find_parent(attrs={"data-sm-field": True})]
         if media and (other or reps):
@@ -407,10 +427,9 @@ def content_list_rules(c, h, F, W):
         if not opts: F.append(f"component {cid}: option '{n}' without data-sm-options"); continue
         if attr is not None and not OPT_ATTR.fullmatch(attr): F.append(f"component {cid}: option '{n}': data-sm-option-attr=\"{attr}\" – only a data-* or aria-* attribute (a class: leave data-sm-option-attr out)")
         cur = el.get(attr, "") if attr else next((o for o in opts if o in el.get("class", [])), None)
-        if cur not in opts: F.append(f"component {cid}: option '{n}': the current {'value of ' + attr if attr else 'class'} is not one of {'|'.join(opts)}")
-        if "c-btn" in el.get("class", []) and attr == "data-button-type":
-            for o in opts:
-                if o not in (BTN_DESIGN + BTN_GROUP) and not re.search(r'\[data-button-type=["\']?' + re.escape(o), BASE_CSS[0]): F.append(f"component {cid}: option '{n}': button type '{o}' is not a platform type and not in base.css")
+        if el.has_attr("data-sm-option-source"):   # Q65 c: the value comes from the item
+            if not re.fullmatch(r"item:[a-z0-9][a-z0-9_-]*", el["data-sm-option-source"]): F.append(f"component {cid}: option '{n}': data-sm-option-source=\"{el['data-sm-option-source']}\" (item:<key>)")
+        elif cur not in opts: F.append(f"component {cid}: option '{n}': the current {'value of ' + attr if attr else 'class'} is not one of {'|'.join(opts)}")
     for el in r.find_all(attrs={"data-sm-options": True}):
         if not el.has_attr("data-sm-field") and not el.has_attr("data-sm-option"): F.append(f"component {cid}: data-sm-options without data-sm-field or data-sm-option")
     for el in r.find_all(attrs={"data-sm-option-attr": True}):
@@ -465,7 +484,7 @@ def iter_defs(defs, prefix=""):
     for d in defs or []:
         if not isinstance(d, dict): continue
         yield prefix + str(d.get("name")), d
-        if d.get("type") == "repeater":
+        if d.get("type") in ("repeater", "list"):
             yield from iter_defs(d.get("fields"), prefix + str(d.get("name")) + ".")
             for b in d.get("blocks") or []:
                 yield from iter_defs(b.get("fields"), prefix + str(d.get("name")) + "." + str(b.get("name")) + ":")
@@ -543,7 +562,8 @@ def text_values(defs, vals, path="", block=None):
                 fs = next((x.get("fields") for x in d.get("blocks") or [] if x.get("name") == b), None) if d.get("blocks") else d.get("fields")
                 yield from text_values(fs, row, f"{path}{k}." + (f"{b}:" if b else ""), b)
         elif d.get("type") in ("text", "richtext"):
-            for x in lang_strings(v): yield f"{path}{k}", d, x, block
+            for x in lang_strings(v):
+                if not x.startswith("item:"): yield f"{path}{k}", d, x, block
 
 def richtext_checks(c, h, F, W):
     """Running text is rich text (spec change 48): editor values, text fields with running text, rich text values without a block."""
@@ -651,6 +671,8 @@ PLATFORM_PREFIX = ("c-", "l-", "u-", "s-")
 PLATFORM_INTERNAL = re.compile(r"^(c-stylesheet|s-stylesheet|sm-edit-extrastyle|s-apopuplink|import-figma|s-laycomp|s-comp)")
 MENU_PREFIX = ("c-nav__",)                                          # the platform menu template (spec change 22)
 LEGACY_BTN = ("s-btn", "s-btn-alt")                                 # old button element of the theme
+BTN_TYPE_RE = re.compile(r"[a-z0-9_-]+")                            # buttons[].type: primary, secondary, text or an own name (spec change 59)
+BTN_BORDER = ("border", "border-width", "border-style", "border-color", "border-top", "border-right", "border-bottom", "border-left", "border-block", "border-inline")
 CONTRACT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "references", "platform-classes")
 
 def load_contract(ver):
@@ -902,7 +924,8 @@ def button_buttons_checks(st, sm_ver, known, comps_dark_types, tokens_root, F, W
         if not t:
             if "class" not in b: F.append(f"stylesheet.json buttons[{i}] ({b.get('name', '?')}): 'type' is missing (primary, secondary or text)")
             continue
-        if known and t not in BTN_DESIGN: F.append(f"stylesheet.json buttons{where}: type must be primary, secondary or text (contact/social/sitemap/cart are styled by the platform; a new variant goes in base.css as .c-btn[data-button-type=\"x\"])"); continue
+        if t in BTN_GROUP: F.append(f"stylesheet.json buttons{where}: {t} is a group type of the platform (contact/social/sitemap/cart are styled by the platform) – not in buttons[]"); continue
+        if not isinstance(t, str) or not BTN_TYPE_RE.fullmatch(t): F.append(f"stylesheet.json buttons{where}: type must be primary, secondary, text or an own name (a-z, 0-9, - and _), e.g. \"light\" (spec change 59)"); continue
         if t in seen: F.append(f"stylesheet.json buttons: type {t} twice (one item per type)"); continue
         seen[t] = b
         val(where, "color", b.get("color")); val(where, "background", b.get("background"), need=t != "text")
@@ -916,6 +939,8 @@ def button_buttons_checks(st, sm_ver, known, comps_dark_types, tokens_root, F, W
                     if k not in ("background", "color", "hover"): F.append(f"stylesheet.json buttons{where}.dark.{k} (only background, color, hover)")
                 val(where + ".dark", "color", d.get("color")); val(where + ".dark", "background", d.get("background"), need=t != "text")
                 hov(where + ".dark", d.get("hover")) if "hover" in d else F.append(f"stylesheet.json buttons{where}.dark: 'hover' is missing")
+    if seen and not any(isinstance(b.get("font"), str) and re.search(r"/\s*\.?\d", b["font"]) for b in seen.values()):
+        W.append("stylesheet.json buttons: no line-height in any 'font' (e.g. \"600 16px/1.2 var(--sans)\") – the import takes the line-height of the buttons from buttons[].font (a type without font gets the one of the first type with a font); without it the platform default is used and the buttons get another height (spec change 59 d)")
     for t in sorted(comps_dark_types):
         if t in seen and "dark" not in seen[t]: W.append(f"stylesheet.json buttons: type {t} is used on a dark surface (data-theme=\"dark\") but has no 'dark' variant – the platform default is used there")
 
@@ -930,6 +955,15 @@ def platform_checks(pkg, sm, st, comps, tokens_root, F, W, ok):
     btn_types = set(contract["attrs"].get("data-button-type", [])) if contract else set()
     base = open(os.path.join(pkg, st.get("base_css") or "base.css"), encoding="utf-8").read() if os.path.exists(os.path.join(pkg, st.get("base_css") or "base.css")) else ""
     dark_types, n_btn, n_cont = set(), 0, 0
+    used_types = {}   # button type → components that use it (data-button-type, options of a button type field)
+    st_types = {b.get("type") for b in st.get("buttons") if isinstance(b, dict) and b.get("type")} if isinstance(st.get("buttons"), list) else None
+    def walk_btn_opts(x):
+        if isinstance(x, dict):
+            if x.get("target") == "attr:data-button-type" and isinstance(x.get("options"), list):
+                for o in x["options"]: yield o.get("value") if isinstance(o, dict) else o
+            for v in x.values(): yield from walk_btn_opts(v)
+        elif isinstance(x, list):
+            for v in x: yield from walk_btn_opts(v)
     def own_btn(tokens): return sorted({t for t in tokens if OWN_BTN_RE.search(t) and not t.startswith("c-btn")})
     def prefix_check(where, toks, defined):
         for t in sorted(toks):
@@ -943,13 +977,13 @@ def platform_checks(pkg, sm, st, comps, tokens_root, F, W, ok):
         sels = [s for ss, _ in css_rules(base) for s in ss]
         prefix_check("base.css", {c for s in sels for c in re.findall(r"\.([\w-]+)", s)}, True)
         for x in sorted({c for s in sels for c in re.findall(r"\.([\w-]+)", s)} & set(own_btn({c for s in sels for c in re.findall(r"\.([\w-]+)", s)}))):
-            W.append(f"base.css: own button class .{x} – buttons are .c-btn with data-button-type; the look comes from stylesheet.json → buttons[] (a variant the platform lacks: .c-btn[data-button-type=\"x\"])")
+            W.append(f"base.css: own button class .{x} – buttons are .c-btn with data-button-type; the look comes from stylesheet.json → buttons[] (a look the platform lacks: an own type in buttons[], spec change 59)")
         for sl, decl in css_rules(base):
             for s in sl:
                 lc = last_compound(s)
-                if has_class(lc, "c-btn") and not re.search(r"data-button-type=[\"']?(?!(?:%s)\b)" % "|".join(btn_types or BTN_DESIGN), lc):
-                    bad = [k for k in decl if k in BTN_PROPS or k.startswith("padding") or k == "border-radius"]
-                    if bad: W.append(f"base.css: {s} sets {', '.join(sorted(bad))} – the look of a platform button comes from stylesheet.json → buttons[] (the import writes it); base.css only adds a new data-button-type or motion (transform, transition)")
+                if has_class(lc, "c-btn"):
+                    bad = [k for k in decl if k in BTN_PROPS or k.startswith("padding") or k == "border-radius" or k in BTN_BORDER]
+                    if bad: W.append(f"base.css: {s} sets {', '.join(sorted(bad))} – the platform button sets background, colour, border and padding with !important, so this loses (a real CSS border does stay and adds to the height); the look of every type, also an own one, comes from stylesheet.json → buttons[] (spec change 59); base.css only adds motion (transform, transition)")
         for x in own_container_rules(base): W.append(f"base.css: {x} builds an own container (max-width/width + auto margin) – use .l-container / .l-container-fluid / .l-container-full")
         for x, pr in content_gap_rules(base): F.append(f"base.css: {x} sets {'/'.join(pr)} on .l-content-container – " + GAP_MSG)
     if re.search(r"data-button-mode", base): F.append("base.css: data-button-mode does not exist (not in version 1, no CSS in v0.5)")
@@ -959,6 +993,11 @@ def platform_checks(pkg, sm, st, comps, tokens_root, F, W, ok):
         if not os.path.exists(hp): continue
         h = open(hp, encoding="utf-8").read(); css = open(cp, encoding="utf-8").read() if os.path.exists(cp) else ""
         soup = BeautifulSoup(h, "html.parser"); root = soup.find(True)
+        for el in soup.find_all(attrs={"data-sm-option-attr": "data-button-type"}):
+            for o in el.get("data-sm-options", "").split("|"):
+                if o: used_types.setdefault(o, set()).add(cid)
+        for o in walk_btn_opts(c):
+            if isinstance(o, str) and o: used_types.setdefault(o, set()).add(cid)
         if re.search(r"data-button-mode", h + css): F.append(f"component {cid}: data-button-mode does not exist (not in version 1, no CSS in v0.5) – remove it; the button follows the closest data-theme")
         toks = {t for el in soup.find_all(True) for t in el.get("class", [])}
         if contract:
@@ -986,19 +1025,19 @@ def platform_checks(pkg, sm, st, comps, tokens_root, F, W, ok):
                 hov_ = re.search(r":(hover|focus|focus-visible|active)\b", lc)
                 bad = [k for k in decl if k in BTN_PROPS or k.startswith("padding") or k == "border-radius" or k.startswith("border-") and k.endswith("radius")]
                 if hov_: F.append(f"component {cid}: {s} – hover/focus of .c-btn comes from the global stylesheet (stylesheet.json → buttons[] hover); motion goes in base.css")
-                elif bad: F.append(f"component {cid}: {s} sets {', '.join(sorted(bad))} on .c-btn – a component never sets background, color, padding or border-radius of a platform button (stylesheet.json → buttons[]; a new variant: base.css .c-btn[data-button-type=\"x\"])")
+                elif bad: F.append(f"component {cid}: {s} sets {', '.join(sorted(bad))} on .c-btn – a component never sets background, color, padding or border-radius of a platform button (stylesheet.json → buttons[]; a new look: an own type in buttons[], spec change 59)")
         # buttons in the HTML
         for el in soup.find_all(class_="c-btn"):
             n_btn += 1; t = el.get("data-button-type")
             submit = el.name == "button" and (el.get("type") == "submit" or el.has_attr("data-form-submit"))
+            loadmore = el.has_attr("data-sm-load-more")   # a load-more button (spec change 58): one text field on the button itself
+            submit = submit or loadmore
             if el.has_attr("data-button-mode"): pass   # reported above
             if not t: W.append(f"component {cid}: .c-btn without data-button-type (primary, secondary or text)")
             else:
-                known = btn_types or set(BTN_DESIGN) | set(BTN_GROUP)
-                variant = re.search(r"data-button-type=[\"']?%s[\"']?" % re.escape(t), base)
-                if t not in known and not variant: F.append(f"component {cid}: data-button-type=\"{t}\" is not a platform type ({', '.join(sorted(known))}) and has no .c-btn[data-button-type=\"{t}\"] in base.css")
+                used_types.setdefault(t, set()).add(cid)
                 if t in BTN_GROUP and c.get("type") not in ("header", "footer"): W.append(f"component {cid}: data-button-type=\"{t}\" is for header and footer groups only – use primary, secondary or text")
-                if t in BTN_DESIGN and (el.find_parent(attrs={"data-theme": "dark"}) is not None or (root is not None and root.get("data-theme") == "dark")): dark_types.add(t)
+                if t not in BTN_GROUP and (el.find_parent(attrs={"data-theme": "dark"}) is not None or (root is not None and root.get("data-theme") == "dark")): dark_types.add(t)
             ip = el.get("data-icon-position")
             if ip is not None and ip not in ("leading", "trailing"): F.append(f"component {cid}: data-icon-position=\"{ip}\" (leading or trailing)")
             if ip and not el.find(class_="c-btn__icon"): W.append(f"component {cid}: data-icon-position without a .c-btn__icon")
@@ -1006,7 +1045,7 @@ def platform_checks(pkg, sm, st, comps, tokens_root, F, W, ok):
                 li = el.parent; ul = li.parent if li is not None else None
                 if not (li is not None and "c-btn-item" in li.get("class", []) and ul is not None and "c-btn-group" in ul.get("class", [])): W.append(f"component {cid}: .c-btn outside ul.c-btn-group > li.c-btn-item (several buttons: never your own flex row)")
             lab = el.find(class_="c-btn__label")
-            if lab is None and el.get_text(strip=True): W.append(f"component {cid}: the text of a .c-btn belongs in span.c-btn__label")
+            if lab is None and el.get_text(strip=True) and not loadmore: W.append(f"component {cid}: the text of a .c-btn belongs in span.c-btn__label")
             if el.name == "a" and el.has_attr("data-sm-field"):
                 fn = el["data-sm-field"]
                 if not fn.endswith("_link"): W.append(f"component {cid}: button link field '{fn}' – name it <name>_link (a button = <name>_link on the a.c-btn + <name>_text on the .c-btn__label)")
@@ -1014,6 +1053,10 @@ def platform_checks(pkg, sm, st, comps, tokens_root, F, W, ok):
             elif el.name == "a" and not submit and not el.find_parent(attrs={"data-sm-field": True}) and not el.find_parent(attrs={"data-sm-menu": True}): W.append(f"component {cid}: button '{el.get_text(strip=True)[:30]}' has no fields – make it <name>_link + <name>_text so the client can edit it")
     if "buttons" in st:
         button_buttons_checks(st, ver, bool(contract), dark_types, tokens_root, F, W)
+    if st_types is not None:
+        for t in sorted(used_types):
+            if t in BTN_GROUP or t in st_types: continue
+            F.append(f"button type '{t}' (used in {', '.join(sorted(used_types[t]))}) is not in stylesheet.json → buttons[] – every type a component uses (data-button-type, the options of a button type field) has an item there; the platform button sets background, colour, border and padding with !important, so CSS in base.css always loses (spec change 59)")
     ok.append(f"platform classes {ver}: {n_btn} buttons (.c-btn), {n_cont} of {len(comps)} components in a platform container")
     if ICON_KINDS: ok.append(f"icon fields: {ICON_KINDS.get('library', 0)} to the icon library (one colour), {ICON_KINDS.get('code', 0)} as Code (the svg of the design, unchanged)")
 
@@ -1330,9 +1373,628 @@ def row_values(where, d, v, tokens, F, W):
             x = by.get(kk)
             if x is None: F.append(f"{w}.{kk} does not exist"); continue
             if x["type"] == "repeater": row_values(f"{w}.{kk}", x, vv, tokens, F, W)
+            elif isinstance(vv, str) and vv.startswith("item:"): continue   # a value from the item: detail_checks
             elif x["type"] == "color": color_field_value(f"{w}.{kk}", vv, tokens, F, W)
             elif x["type"] == "option" and x.get("options") and vv not in x["options"]: F.append(f"{w}.{kk}: '{vv}' is not one of {'|'.join(x['options'])}")
-            elif x["type"] == "image" and vv and not str(vv).startswith("media:"): F.append(f"{w}.{kk} must be a media: reference")
+            elif x["type"] == "image" and vv and not str(vv).startswith(("media:", "item:")): F.append(f"{w}.{kk} must be a media: reference")
+
+# ---- collections (spec change 56) -------------------------------------------------------------------------
+COLL_TYPES = {"text", "longtext", "richtext", "image", "number", "link", "options", "date", "icon", "audio", "video", "file", "album"}
+COLL_KEYS = {"slug", "name", "page", "detail_pages", "order", "fields", "categories", "filters", "relations", "detail"}
+COLL_RESERVED = {"key", "title", "slug", "published", "order", "seo", "old_url"}
+ITEM_KEYS = COLL_RESERVED | {"fields", "categories", "filters", "relations"}
+META_KEYS = {"title", "description", "og_title", "og_description", "og_image", "structured_data", "keywords", "noindex", "nofollow", "canonical"}
+RICH_TAGS = {"p", "h2", "h3", "h4", "h5", "h6", "strong", "em", "a", "ul", "ol", "li", "br"}
+KEY_RE, CSLUG_RE = r"[a-z0-9][a-z0-9_-]*", r"[a-z0-9][a-z0-9-]*"
+LINE_MAX = 256 * 1024
+
+def _tv(v, codes):
+    """Strings of a text value (a string or an object per language code); None if the shape is wrong."""
+    if isinstance(v, str): return [v]
+    if isinstance(v, dict) and v and set(v) <= codes and all(isinstance(x, str) for x in v.values()): return list(v.values())
+    return None
+
+def collection_checks(pkg, sm, media, albums, slugs, codes, primary, F, W, ok):
+    cols = sm.get("collections")
+    cpages = [p for p in sm["pages"] if p.get("type") == "collection"]
+    cdir = os.path.join(pkg, "collections")
+    files = sorted(os.listdir(cdir)) if os.path.isdir(cdir) else []
+    for f in files:
+        if not f.endswith(".jsonl") or os.path.isdir(os.path.join(cdir, f)): F.append(f"collections/{f}: only <slug>.jsonl files in collections/")
+    for root, _, fs in os.walk(pkg):
+        for f in fs:
+            rel = os.path.relpath(os.path.join(root, f), pkg).replace(os.sep, "/")
+            if f.endswith(".jsonl") and not rel.startswith("collections/"): F.append(f"{rel}: .jsonl only in collections/ (spec change 56)")
+    if cols is None:
+        for p in cpages: W.append(f"page {p.get('slug')}: type collection but sm-package.json has no collections[] – the import makes an empty page (spec change 56)")
+        if files: F.append("collections/ without sm-package.json → collections[]")
+        return
+    if not isinstance(cols, list): F.append("sm-package.json → collections must be a list"); return
+    defs = {}
+    def lab_en(where, v):
+        if not (isinstance(v, str) and v.strip()): F.append(f"{where}: label is missing (one English string, the label in the CMS)")
+        elif non_english(v): W.append(f"{where}: label '{v}' does not look English (labels in the CMS are English, spec change 49)")
+    for i, c in enumerate(cols):
+        if not isinstance(c, dict): F.append(f"collections[{i}] must be an object"); continue
+        s = c.get("slug"); w = f"collection {s or i}"
+        if not (isinstance(s, str) and re.fullmatch(CSLUG_RE, s)): F.append(f"{w}: slug (a-z0-9-, also the file name collections/<slug>.jsonl)"); continue
+        if s in defs: F.append(f"{w}: duplicate slug"); continue
+        for k in set(c) - COLL_KEYS: W.append(f"{w}: unknown key '{k}'")
+        if _tv(c.get("name"), codes) is None or not "".join(_tv(c.get("name"), codes)).strip(): F.append(f"{w}: name (content: a string in the primary language or an object per language code)")
+        dp = c.get("detail_pages", True)
+        if not isinstance(dp, bool): F.append(f"{w}: detail_pages must be true/false"); dp = True
+        od = c.get("order", "newest")
+        if od not in ("manual", "newest"): F.append(f"{w}: order must be manual or newest"); od = "newest"
+        keys, fields, cats, filt, rels = {}, {}, set(), {}, {}
+        def add_key(k, kind, where):
+            if not (isinstance(k, str) and re.fullmatch(KEY_RE, k)): F.append(f"{where}: key '{k}' (a-z0-9_-, English)"); return False
+            if k in keys: F.append(f"{where}: key '{k}' is already a {keys[k]} – keys are unique over fields, categories, filters and relations"); return False
+            keys[k] = kind; return True
+        fl = c.get("fields")
+        if not isinstance(fl, list) or not fl: F.append(f"{w}: fields must be a list with at least one field")
+        for fd in fl if isinstance(fl, list) else []:
+            if not isinstance(fd, dict): F.append(f"{w}: every field is an object"); continue
+            wf = f"{w}: field {fd.get('key')}"
+            if not add_key(fd.get("key"), "field", wf): continue
+            if fd["key"] in COLL_RESERVED: F.append(f"{wf}: '{fd['key']}' is reserved (fixed part of an item: {', '.join(sorted(COLL_RESERVED))})")
+            lab_en(wf, fd.get("label"))
+            t = fd.get("type")
+            if t not in COLL_TYPES: F.append(f"{wf}: type {t} ({', '.join(sorted(COLL_TYPES))})"); continue
+            for b in ("list", "required"):
+                if b in fd and not isinstance(fd[b], bool): F.append(f"{wf}: {b} must be true/false")
+            if "decimals" in fd and (t != "number" or not isinstance(fd["decimals"], bool)): F.append(f"{wf}: decimals only on a number field (true/false)")
+            if "time" in fd and (t != "date" or not isinstance(fd["time"], bool)): F.append(f"{wf}: time only on a date field (true/false)")
+            if t == "options":
+                op = fd.get("options")
+                if not isinstance(op, list) or not op: F.append(f"{wf}: options must be a list of {{value, label, default?}}"); op = []
+                vals = set(); nd = 0
+                for o in op:
+                    if not isinstance(o, dict) or not (isinstance(o.get("value"), str) and re.fullmatch(r"[a-z0-9_-]+", o["value"])): F.append(f"{wf}: option {o}: value (a-z0-9_-, English)"); continue
+                    if o["value"] in vals: F.append(f"{wf}: duplicate option value {o['value']}")
+                    vals.add(o["value"]); lab_en(f"{wf}: option {o['value']}", o.get("label"))
+                    if o.get("default") is True: nd += 1
+                    elif "default" in o and not isinstance(o["default"], bool): F.append(f"{wf}: option {o['value']}: default must be true/false")
+                if nd > 1: F.append(f"{wf}: more than one option with default: true")
+                fd = dict(fd, _values=vals)
+            elif "options" in fd: F.append(f"{wf}: options only on a field of type options")
+            fields[fd["key"]] = fd
+        if fields and not any(fd.get("list") for fd in fields.values()): W.append(f"{w}: no field with list: true – the import shows the first field in the CMS list")
+        def walk(items, lvl, where):
+            if not isinstance(items, list): F.append(f"{where}: categories/children must be a list"); return
+            for ct in items:
+                if not isinstance(ct, dict): F.append(f"{where}: every category is an object"); continue
+                wc = f"{w}: category {ct.get('key')}"
+                if lvl > 3: F.append(f"{wc}: more than 3 levels"); continue
+                if add_key(ct.get("key"), "category", wc): cats.add(ct["key"])
+                if _tv(ct.get("label"), codes) is None: F.append(f"{wc}: label (content: a string or an object per language code)")
+                for k in set(ct) - {"key", "label", "children"}: W.append(f"{wc}: unknown key '{k}'")
+                if ct.get("children"): walk(ct["children"], lvl + 1, wc)
+        walk(c.get("categories") or [], 1, w)
+        for ft in c.get("filters") or []:
+            wt = f"{w}: filter {ft.get('key') if isinstance(ft, dict) else ft}"
+            if not isinstance(ft, dict) or not add_key(ft.get("key"), "filter", wt): continue
+            if _tv(ft.get("label"), codes) is None: F.append(f"{wt}: label (content: a string or an object per language code)")
+            if "default" in ft and not isinstance(ft["default"], bool): F.append(f"{wt}: default must be true/false")
+            filt[ft["key"]] = ft
+        for rl in c.get("relations") or []:
+            wr = f"{w}: relation {rl.get('key') if isinstance(rl, dict) else rl}"
+            if not isinstance(rl, dict) or not add_key(rl.get("key"), "relation", wr): continue
+            lab_en(wr, rl.get("label"))
+            if "multiple" in rl and not isinstance(rl["multiple"], bool): F.append(f"{wr}: multiple must be true/false")
+            rels[rl["key"]] = rl
+        for k in ("categories", "filters", "relations"):
+            if k in c and not isinstance(c[k], list): F.append(f"{w}: {k} must be a list")
+        pg = c.get("page")
+        mine = [p for p in cpages if p.get("collection") == s]
+        if not pg: F.append(f"{w}: page is missing (the page in pages[] with type collection)")
+        elif pg not in slugs: F.append(f"{w}: page {pg} does not exist in pages[]")
+        elif not any(p.get("slug") == pg for p in mine): F.append(f"{w}: page {pg} must have type \"collection\" and collection \"{s}\"")
+        if len(mine) > 1: F.append(f"{w}: {len(mine)} pages with collection \"{s}\" – exactly one collection page per collection")
+        defs[s] = dict(c=c, dp=dp, order=od, fields=fields, cats=cats, filters=filt, rels=rels)
+    for p in cpages:
+        if p.get("collection") not in defs: F.append(f"page {p.get('slug')}: collection {p.get('collection')} is not in sm-package.json → collections[]")
+    for s, d in defs.items():
+        for k, rl in d["rels"].items():
+            if rl.get("collection") not in defs: F.append(f"collection {s}: relation {k}: collection {rl.get('collection')} is not in collections[] of the package")
+    for f in files:
+        if f.endswith(".jsonl") and f[:-6] not in defs: F.append(f"collections/{f}: no collection '{f[:-6]}' in sm-package.json → collections[]")
+    # items
+    item_keys, pending, n_items, prefs = {}, [], 0, set()
+    def media_ok(where, v, types, svg=False):
+        if not (isinstance(v, str) and v.startswith("media:")): F.append(f"{where}: must be media:<id>"); return
+        m = media.get(v[6:])
+        if not m: F.append(f"{where}: {v} does not exist in media.json"); return
+        fmt = (m.get("format") or os.path.splitext(m.get("file") or m.get("url") or "")[1].lstrip(".")).lower()
+        if m.get("type") not in types and not (svg and fmt == "svg"): F.append(f"{where}: {v} is a {m.get('type')} (expected {' or '.join(types)})")
+    def rich_ok(where, html_):
+        if re.search(r"<\s*(script|style|iframe|object|embed)\b|\son\w+\s*=|javascript:", html_, re.I): F.append(f"{where}: rich text with script/style/iframe, on…= or javascript:")
+        bad = sorted({t.name for t in BeautifulSoup(html_, "html.parser").find_all(True)} - RICH_TAGS)
+        if bad: W.append(f"{where}: rich text with <{'>, <'.join(bad)}> – a rich text field of the platform knows {', '.join(sorted(RICH_TAGS))}")
+        for a in BeautifulSoup(html_, "html.parser").find_all("a"):
+            hr = a.get("href", "")
+            if hr.startswith("page:"): prefs.add((where, hr[5:].split("#")[0]))
+            elif hr.startswith("media:"): media_ok(where, hr, ("file",))
+            elif hr.startswith("/") or hr.startswith("../"): W.append(f"{where}: link {hr} – write page:<slug> for a page of the site")
+    for s, d in defs.items():
+        p = os.path.join(cdir, s + ".jsonl"); rel = f"collections/{s}.jsonl"
+        item_keys[s] = set()
+        if not os.path.exists(p): W.append(f"collection {s}: {rel} is missing – the collection is imported without items"); continue
+        raw = open(p, "rb").read()
+        if raw.startswith(b"\xef\xbb\xbf"): F.append(f"{rel}: UTF-8 without BOM"); raw = raw[3:]
+        if b"\r" in raw: F.append(f"{rel}: line ending \\n (no \\r\\n)"); raw = raw.replace(b"\r", b"")
+        lines = raw.split(b"\n")
+        if lines and lines[-1] == b"": lines.pop()
+        slugs_l = {}; orders = {}
+        for ln, line in enumerate(lines, 1):
+            wl = f"{rel}:{ln}"
+            if not line.strip(): F.append(f"{wl}: empty line"); continue
+            if len(line) > LINE_MAX: W.append(f"{wl}: {len(line) // 1024} KB on one line (guideline ≤ 256 KB)")
+            try: it = json.loads(line.decode("utf-8"))
+            except Exception as e: F.append(f"{wl}: invalid JSON: {e}"); continue
+            if not isinstance(it, dict): F.append(f"{wl}: one JSON object per line"); continue
+            n_items += 1
+            k = it.get("key"); wl = f"{rel}:{ln} ({k})"
+            for x in set(it) - ITEM_KEYS - {"detail"}: W.append(f"{wl}: unknown key '{x}'")
+            if "detail" in it: F.append(f"{wl}: detail on an item (another template or an own detail page) is not supported yet – every item uses the first template of detail.templates (spec change 57)")
+            if not (isinstance(k, str) and re.fullmatch(KEY_RE, k)): F.append(f"{wl}: key (a-z0-9_-, English/ASCII)")
+            elif k in item_keys[s]: F.append(f"{wl}: duplicate key '{k}'")
+            else: item_keys[s].add(k)
+            tv = _tv(it.get("title"), codes)
+            if tv is None or not all(x.strip() for x in tv): F.append(f"{wl}: title is missing (a string or an object per language code)")
+            if "slug" in it:
+                sv = it["slug"] if isinstance(it["slug"], dict) else {primary: it["slug"]}
+                if not isinstance(sv, dict) or not set(sv) <= codes: F.append(f"{wl}: slug must be a string or an object per language code")
+                else:
+                    for code, x in sv.items():
+                        if not (isinstance(x, str) and re.fullmatch(CSLUG_RE, x)): F.append(f"{wl}: slug {x} (a-z0-9-)")
+                        elif (code, x) in slugs_l: F.append(f"{wl}: slug '{x}' ({code}) is already used on line {slugs_l[(code, x)]} – unique per language within the collection")
+                        else: slugs_l[(code, x)] = ln
+            elif d["dp"]: F.append(f"{wl}: slug is missing (the collection has detail pages)")
+            pb = it.get("published", True)
+            if not (isinstance(pb, bool) or (isinstance(pb, dict) and set(pb) <= codes and all(isinstance(x, bool) for x in pb.values()))): F.append(f"{wl}: published must be true/false (or an object per language code)")
+            if "order" in it:
+                o = it["order"]
+                if not (isinstance(o, int) and not isinstance(o, bool) and o >= 1): F.append(f"{wl}: order must be a whole number ≥ 1")
+                else:
+                    if d["order"] != "manual": W.append(f"{wl}: order on an item of a collection with order \"{d['order']}\" (only used with manual)")
+                    if o in orders: W.append(f"{wl}: order {o} is also on line {orders[o]}")
+                    orders.setdefault(o, ln)
+            sm_ = it.get("seo")
+            if sm_ is None:
+                if d["dp"]: F.append(f"{wl}: seo is missing (title + description: the item has a detail page)")
+            elif not isinstance(sm_, dict): F.append(f"{wl}: seo must be an object (the keys of pages[].meta)")
+            else:
+                for x in set(sm_) - META_KEYS: F.append(f"{wl}: seo.{x} (only {', '.join(sorted(META_KEYS))})")
+                for x in ("title", "description", "og_title", "og_description", "keywords"):
+                    if x in sm_ and _tv(sm_[x], codes) is None: F.append(f"{wl}: seo.{x} must be a text or an object per language code")
+                if d["dp"]:
+                    for x in ("title", "description"):
+                        if not sm_.get(x): F.append(f"{wl}: seo.{x} is missing (the item has a detail page)")
+                for x, mx in (("title", 65), ("description", 160)):
+                    v_ = _tv(sm_.get(x), codes) or []
+                    if v_ and max(len(y) for y in v_) > mx: W.append(f"{wl}: seo.{x} {max(len(y) for y in v_)} characters (guideline ≤ {mx})")
+                if "og_image" in sm_: media_ok(f"{wl}: seo.og_image", sm_["og_image"], ("image",))
+                for x in ("noindex", "nofollow"):
+                    if x in sm_ and not isinstance(sm_[x], bool): F.append(f"{wl}: seo.{x} must be true/false")
+                if "canonical" in sm_ and not (sm_["canonical"] == "self" or str(sm_["canonical"]).startswith("http")): F.append(f"{wl}: seo.canonical must be self or a URL")
+                sd = sm_.get("structured_data")
+                if sd is not None:
+                    for x in (sd if isinstance(sd, list) else [sd]):
+                        if not isinstance(x, dict) or "@type" not in x or "@context" not in x: F.append(f"{wl}: seo.structured_data must be a JSON-LD object with @context and @type")
+                    for r in re.findall(r'"media:([^"]+)"', json.dumps(sd)):
+                        if r not in media: F.append(f"{wl}: seo.structured_data refers to unknown media:{r}")
+            if "old_url" in it and not (isinstance(it["old_url"], str) and re.match(r"https?://", it["old_url"])): F.append(f"{wl}: old_url must be one URL (http/https)")
+            fv = it.get("fields", {})
+            if not isinstance(fv, dict): F.append(f"{wl}: fields must be an object key → value"); fv = {}
+            for fk, v in fv.items():
+                wf = f"{wl}: fields.{fk}"
+                fd = d["fields"].get(fk)
+                if not fd: F.append(f"{wf}: no field '{fk}' in collection {s}"); continue
+                t = fd["type"]
+                if v is None or v == "": continue
+                if t in ("text", "longtext", "richtext"):
+                    tv = _tv(v, codes)
+                    if tv is None: F.append(f"{wf}: text or an object per language code"); continue
+                    if t == "richtext":
+                        for x in tv: rich_ok(wf, x)
+                    elif any("<" in x and re.search(r"<\s*/?\s*(p|div|ul|ol|script)\b", x, re.I) for x in tv): W.append(f"{wf}: HTML in a {t} field (rich text belongs in a richtext field)")
+                elif t == "number":
+                    if isinstance(v, bool) or not isinstance(v, (int, float)): F.append(f"{wf}: a JSON number (not a string)")
+                    elif isinstance(v, float) and not v.is_integer() and not fd.get("decimals"): F.append(f"{wf}: {v} has decimals, the field has no decimals: true")
+                elif t == "options":
+                    if v not in fd.get("_values", set()): F.append(f"{wf}: '{v}' is not a value of the options ({', '.join(sorted(fd.get('_values', [])))})")
+                elif t == "date":
+                    pat = r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}" if fd.get("time") else r"\d{4}-\d{2}-\d{2}"
+                    if not (isinstance(v, str) and re.fullmatch(pat, v)): F.append(f"{wf}: '{v}' – date as {'YYYY-MM-DDTHH:MM' if fd.get('time') else 'YYYY-MM-DD'}")
+                elif t in ("image", "video", "audio", "file"): media_ok(wf, v, (t,))
+                elif t == "icon": media_ok(wf, v, ("icon",), svg=True)
+                elif t == "album":
+                    if not (isinstance(v, str) and v.startswith("album:") and v[6:] in albums): F.append(f"{wf}: must be album:<slug> of sm-package.json → albums")
+                elif t == "link":
+                    if not isinstance(v, str): F.append(f"{wf}: a link is one string"); continue
+                    if v.startswith("page:"): prefs.add((wf, v[5:].split("#")[0]))
+                    elif v.startswith("media:"): media_ok(wf, v, ("file", "image", "video", "audio"))
+                    elif not re.match(r"(https?://|mailto:|tel:|#)", v): F.append(f"{wf}: '{v}' – page:<slug>, a URL or media:<id>")
+            for fk, fd in d["fields"].items():
+                if fd.get("required") and fv.get(fk) in (None, "", [], {}): W.append(f"{wl}: required field {fk} is empty")
+            cv = it.get("categories", [])
+            if d["cats"] and cv == []: W.append(f"{wl}: no category – a list only shows items in a chosen category, so this item is in no list (a collection without categories gets one default category from the import; Q65 d)")
+            if not (isinstance(cv, list) and all(isinstance(x, str) for x in cv)): F.append(f"{wl}: categories must be a list of category keys")
+            else:
+                for x in cv:
+                    if x not in d["cats"]: F.append(f"{wl}: category '{x}' does not exist in collection {s}")
+            ftv = it.get("filters", {})
+            if not isinstance(ftv, dict): F.append(f"{wl}: filters must be an object filter key → true/false")
+            else:
+                for x, b in ftv.items():
+                    if x not in d["filters"]: F.append(f"{wl}: filter '{x}' does not exist in collection {s}")
+                    elif not isinstance(b, bool): F.append(f"{wl}: filters.{x} must be true/false")
+            rv = it.get("relations", {})
+            if not isinstance(rv, dict): F.append(f"{wl}: relations must be an object relation key → item keys"); continue
+            for x, v in rv.items():
+                rl = d["rels"].get(x)
+                if not rl: F.append(f"{wl}: relation '{x}' does not exist in collection {s}"); continue
+                if rl.get("multiple"):
+                    if not (isinstance(v, list) and all(isinstance(y, str) for y in v)): F.append(f"{wl}: relations.{x} must be a list of item keys (multiple: true)"); continue
+                    vs = v
+                else:
+                    if not isinstance(v, str): F.append(f"{wl}: relations.{x} must be one item key (multiple: false)"); continue
+                    vs = [v]
+                for y in vs: pending.append((wl, x, rl.get("collection"), y))
+        if d["order"] == "manual" and lines and not orders: ok.append(f"collection {s}: manual order = the order of the file")
+    for wl, x, tgt, y in pending:
+        if tgt in item_keys and y not in item_keys[tgt]: F.append(f"{wl}: relations.{x}: item '{y}' does not exist in collections/{tgt}.jsonl")
+    for where, pslug in sorted(prefs):
+        if pslug not in slugs: F.append(f"{where}: page:{pslug} does not exist in sm-package.json → pages")
+    if defs:
+        rp = os.path.join(pkg, "report.md")
+        if os.path.exists(rp) and not re.search(r"collection|collectie", open(rp, encoding="utf-8").read(), re.I): W.append("report.md does not say that the project needs the Collections module (dynamic content) of the platform (spec change 56)")
+        ok.append(f"{len(defs)} collection(s) (spec change 56): " + ", ".join(f"{s} ({len(d['fields'])} fields, {len(d['cats'])} categories, {len(d['filters'])} filters, {len(d['rels'])} relations, {len(item_keys.get(s, ()))} items)" for s, d in defs.items()) + f"; {n_items} item lines checked")
+
+# ---- detail templates and lists of a collection (spec change 57) ----------------------------------------------
+ITEM_BUILTIN = {"title": "text", "seo_title": "text", "seo_description": "text", "date_from": "itemdate", "date_to": "itemdate", "link": "itemlink"}
+ITEM_ACCEPT = {"text": {"text", "longtext", "number", "options", "date", "itemdate"},
+               "richtext": {"text", "longtext", "number", "options", "date", "itemdate", "richtext"},
+               "image": {"image"}, "link": {"itemlink", "link", "file"}, "video": {"video"}, "audio": {"audio"}, "icon": {"icon"}, "album": {"album"},
+               "option": {"options", "text"}, "color": {"options", "text"}}   # Q65 c: the item's value goes straight into the class/attribute
+CLASS_VALUE_RE = re.compile(r"[a-z0-9-]+")
+ITEM_VALUES = {}   # collection slug -> [(line number, item)], filled by detail_checks
+LIST_KEYS = {"categories", "match", "filters", "order", "direction", "limit", "navigation", "random", "items", "load_more_text"}
+NAV_VALUES = ("none", "pagination", "load_more", "scroll")
+FILTER_TYPES = ("buttons", "buttons_multi", "select")
+TPL_KEYS = {"key", "label", "file"}
+LINK_OK_RE = re.compile(r"(page:[a-z0-9-]+(#[^\s\"]*)?|media:\S+|item:link|https?://\S+|mailto:\S+|tel:\S+)")
+
+def _cat_keys(cats):
+    out = set()
+    for c in cats or []:
+        if isinstance(c, dict):
+            out.add(c.get("key")); out |= _cat_keys(c.get("children"))
+    return out
+
+def _cat_children(cats, out=None):
+    """category key -> keys of its direct children, over the whole tree."""
+    out = {} if out is None else out
+    for c in cats or []:
+        if isinstance(c, dict):
+            out[c.get("key")] = [x.get("key") for x in c.get("children") or [] if isinstance(x, dict)]
+            _cat_children(c.get("children"), out)
+    return out
+
+def item_source_check(where, ftype, v, col, F, W, fdef=None):
+    """A value item:<key> on a field of type ftype, for collection col (dict from collections[])."""
+    key = v[5:]
+    if ftype in ("option", "color") and col is not None and key in ITEM_BUILTIN:
+        F.append(f"{where}: {v} – an {ftype} field takes its value only from an options or text field of the collection (Q65 c)"); return
+    if col is None: F.append(f"{where}: {v} – item: values only on a detail template or in the row of a list (spec change 57)"); return
+    fk = {f.get("key"): f.get("type") for f in col.get("fields") or [] if isinstance(f, dict)}
+    kind = ITEM_BUILTIN.get(key) or fk.get(key)
+    if kind is None: F.append(f"{where}: {v} – '{key}' is not a field of collection {col.get('slug')} (title, link, seo_title, seo_description, date_from, date_to or a key of fields[])"); return
+    acc = ITEM_ACCEPT.get(ftype)
+    if acc is None: F.append(f"{where}: {v} – a {ftype} field cannot take its value from the item (spec change 57)"); return
+    if kind not in acc: F.append(f"{where}: {v} ({kind.replace('item', '') or kind}) does not fit a {ftype} field" + (" – HTML in a text field" if kind == "richtext" and ftype == "text" else "")); return
+    if kind == "itemlink" and col.get("detail_pages") is False: F.append(f"{where}: item:link but collection {col.get('slug')} has no detail pages")
+    if kind == "itemdate": W.append(f"{where}: {v} – the package does not fill date_from/date_to of an item (always empty for now, Q65 b)")
+    if ftype in ("option", "color"):   # Q65 c: the value of the item becomes a class or attribute value
+        s_ = col.get("slug"); fd_ = next((f for f in col.get("fields") or [] if isinstance(f, dict) and f.get("key") == key), {})
+        if kind == "options": vals = [(f"collections → {s_}.{key} option", o.get("value")) for o in fd_.get("options") or [] if isinstance(o, dict)]
+        else: vals = [(f"collections/{s_}.jsonl:{ln}", (it.get("fields") or {}).get(key)) for ln, it in ITEM_VALUES.get(s_, [])]
+        seen = set()
+        for w_, x in vals:
+            for y in (x.values() if isinstance(x, dict) else [x]):
+                if y in (None, ""): continue
+                if not (isinstance(y, str) and CLASS_VALUE_RE.fullmatch(y)): F.append(f"{w_}: '{y}' is used by {where} as a class/attribute value – only a-z, 0-9 and - (Q65 c)")
+                else: seen.add(y)
+        opts = (fdef or {}).get("options") if ftype == "option" else None
+        if isinstance(opts, list) and seen - set(opts): W.append(f"{where}: {v} gives the value(s) {', '.join(sorted(seen - set(opts)))} that are not in data-sm-options ({'|'.join(opts)}) – the component CSS does not style them")
+
+def list_settings_check(where, v, col, keys_of_items, F, W):
+    if not isinstance(v, dict): F.append(f"{where}: the settings of a list are an object (categories, filters, order, limit …)"); return
+    for k in set(v) - LIST_KEYS: F.append(f"{where}: unknown setting '{k}' ({', '.join(sorted(LIST_KEYS))})")
+    if col is None: return
+    s = col.get("slug"); cats = _cat_keys(col.get("categories")); fl = {f.get("key") for f in col.get("filters") or [] if isinstance(f, dict)}
+    fk = {f.get("key"): f.get("type") for f in col.get("fields") or [] if isinstance(f, dict)}
+    if "items" in v:
+        if any(k in v for k in ("categories", "filters", "order")): F.append(f"{where}: items (a fixed selection) not together with categories/filters/order")
+        if not (isinstance(v["items"], list) and v["items"] and all(isinstance(x, str) for x in v["items"])): F.append(f"{where}: items must be a list of item keys")
+        else:
+            for x in v["items"]:
+                if keys_of_items is not None and x not in keys_of_items: F.append(f"{where}: items: '{x}' is not an item of collections/{s}.jsonl")
+    if "categories" in v:
+        if not (isinstance(v["categories"], list) and all(isinstance(x, str) for x in v["categories"])): F.append(f"{where}: categories must be a list of category keys")
+        else:
+            for x in v["categories"]:
+                if x not in cats: F.append(f"{where}: categories: '{x}' is not a category of collection {s}")
+    if "match" in v and v["match"] not in ("any", "all"): F.append(f"{where}: match must be any or all")
+    if "filters" in v:
+        if not isinstance(v["filters"], dict): F.append(f"{where}: filters must be an object filter-key → true/false")
+        else:
+            for k, x in v["filters"].items():
+                if k not in fl: F.append(f"{where}: filters: '{k}' is not a filter of collection {s}")
+                elif not isinstance(x, bool): F.append(f"{where}: filters.{k} must be true or false")
+    if "order" in v:
+        o = v["order"]
+        if o == "manual":
+            if col.get("order") != "manual": F.append(f"{where}: order manual but collection {s} has no manual order")
+        elif isinstance(o, str) and o.startswith("field:"):
+            if o[6:] not in fk: F.append(f"{where}: order {o}: '{o[6:]}' is not a field of collection {s}")
+            elif fk[o[6:]] not in ("text", "number", "date", "options"): F.append(f"{where}: order {o}: only a text, number, date or options field")
+        elif o not in ("title", "date_from"): F.append(f"{where}: order must be manual, title, date_from or field:<key>")
+        if v.get("random"): W.append(f"{where}: random together with order – random wins in the platform")
+    if "direction" in v and v["direction"] not in ("asc", "desc"): F.append(f"{where}: direction must be asc or desc")
+    if "limit" in v and not (isinstance(v["limit"], int) and not isinstance(v["limit"], bool) and v["limit"] >= 0): F.append(f"{where}: limit must be a whole number ≥ 0 (0 = all)")
+    if "navigation" in v:
+        if v["navigation"] not in NAV_VALUES: F.append(f"{where}: navigation must be none, pagination, load_more or scroll")
+        elif v["navigation"] != "none" and not v.get("limit"): W.append(f"{where}: navigation {v['navigation']} with limit 0 (all items on one page) has no effect")
+    if "random" in v and not isinstance(v["random"], bool): F.append(f"{where}: random must be true or false")
+    if "load_more_text" in v:
+        t = v["load_more_text"]
+        if not ((isinstance(t, str) and t.strip()) or (isinstance(t, dict) and t and all(isinstance(x, str) and x.strip() for x in t.values()))): F.append(f"{where}: load_more_text must be a text (string or object per language code)")
+        elif v.get("navigation") != "load_more": W.append(f"{where}: load_more_text without navigation load_more has no effect")
+
+def _walk_vals(defs, vals, fn, where, in_row=False):
+    """fn(where, definition, value, in_repeater_row) for every value, also in repeater rows (with block types)."""
+    by = {d.get("name"): d for d in defs or [] if isinstance(d, dict)}
+    for k, v in (vals or {}).items():
+        d = by.get(k)
+        if d is None: continue
+        if d.get("type") == "repeater" and isinstance(v, list):
+            for i, row in enumerate(v):
+                if not isinstance(row, dict): continue
+                fs = next((b.get("fields") for b in d.get("blocks") or [] if b.get("name") == row.get("_block")), None) if d.get("blocks") else d.get("fields")
+                _walk_vals(fs, row, fn, f"{where}.{k}[{i}]", True)
+        else: fn(f"{where}.{k}", d, v, in_row)
+
+def detail_checks(pkg, sm, comps, all_html, F, W, ok):
+    cols = {c.get("slug"): c for c in sm.get("collections") or [] if isinstance(c, dict)}
+    item_keys = {}
+    for s in cols:
+        p = os.path.join(pkg, "collections", f"{s}.jsonl"); ks = set(); ITEM_VALUES[s] = []
+        if os.path.exists(p):
+            for ln, line in enumerate(open(p, encoding="utf-8"), 1):
+                try: it_ = json.loads(line); ks.add(it_.get("key")); ITEM_VALUES[s].append((ln, it_))
+                except Exception: pass
+        item_keys[s] = ks
+    page_files = {p.get("file") for p in sm.get("pages", []) if p.get("file")}
+    tpl_files = {}   # rel file -> collection slug
+    n_tpl = 0
+    for s, c in cols.items():
+        w = f"collection {s}"; d = c.get("detail")
+        if d is None:
+            if c.get("detail_pages", True): W.append(f"{w}: detail_pages without detail.templates – the items get no detail page yet (the redirects of old_url go to the collection page; spec change 57)")
+            continue
+        if c.get("detail_pages") is False: F.append(f"{w}: detail without detail_pages"); continue
+        if not isinstance(d, dict) or set(d) - {"templates"}: F.append(f"{w}: detail must be {{\"templates\": [...]}}"); continue
+        ts = d.get("templates")
+        if not isinstance(ts, list) or not ts: F.append(f"{w}: detail.templates must be a list with one template"); continue
+        if len(ts) > 1: F.append(f"{w}: only one detail template per collection for now (spec change 57; more templates later)")
+        for i, t in enumerate(ts):
+            wt = f"{w}: detail.templates[{i}]"
+            if not isinstance(t, dict): F.append(f"{wt} must be an object {{key, label, file}}"); continue
+            for k in set(t) - TPL_KEYS: F.append(f"{wt}: unknown key '{k}'")
+            if not (isinstance(t.get("key"), str) and re.fullmatch(KEY_RE, t["key"])): F.append(f"{wt}: key (a-z0-9_-)")
+            if not (isinstance(t.get("label"), str) and t["label"].strip()): F.append(f"{wt}: label (the name of the template in the CMS, English)")
+            elif non_english(t["label"]): W.append(f"{wt}: label \"{t['label']}\" does not look English (spec change 49)")
+            f = t.get("file")
+            if not (isinstance(f, str) and re.fullmatch(r"pages/[a-z0-9][a-z0-9-]*\.json", f)): F.append(f"{wt}: file must be pages/<name>.json"); continue
+            if f in page_files: F.append(f"{wt}: {f} is also a page of pages[] – a detail template is not a page of the menu"); continue
+            if f in tpl_files: F.append(f"{wt}: {f} is already the template of collection {tpl_files[f]}"); continue
+            if not os.path.exists(os.path.join(pkg, f)): F.append(f"{wt}: {f} is missing"); continue
+            tpl_files[f] = s; n_tpl += 1
+            try: pj = json.load(open(os.path.join(pkg, f), encoding="utf-8"))
+            except Exception: continue
+            want = f"{s}/{t.get('key')}"
+            if pj.get("template") != want: F.append(f"{f}: \"template\": \"{want}\" is missing (it is the detail template of collection {s})")
+            if "page" in pj: F.append(f"{f}: a detail template has \"template\", not \"page\"")
+            if "meta" in pj: W.append(f"{f}: meta in a detail template is ignored – the SEO of a detail page comes from seo of the item")
+    for pj_ in glob.glob(os.path.join(pkg, "pages", "*.json")):
+        rel = "pages/" + os.path.basename(pj_)
+        if rel in page_files or rel in tpl_files: continue
+        try: pj = json.load(open(pj_, encoding="utf-8"))
+        except Exception: continue
+        if "template" in pj: F.append(f"{rel}: \"template\": \"{pj['template']}\" but no collection has it in detail.templates")
+        else: W.append(f"{rel}: not a page of pages[] and not a detail template (not imported)")
+    # lists in the HTML and in component.json
+    n_lists = 0
+    controls = {}   # (component, list) -> {"button", "filterbar"}
+    list_pl = {}    # (component, list) -> [(where, settings or None, on a detail template)]
+    for cid, c in comps.items():
+        hp = os.path.join(pkg, "components", cid, "component.html")
+        if not os.path.exists(hp): continue
+        r = BeautifulSoup(open(hp, encoding="utf-8").read(), "html.parser").find(True)
+        if r is None: continue
+        defs = {d.get("name"): d for d in c.get("fields", []) if isinstance(d, dict)}
+        for el in r.find_all(attrs={"data-sm-collection": True}):
+            if not el.has_attr("data-sm-list"): F.append(f"component {cid}: data-sm-collection without data-sm-list=\"<name>\" (spec change 57)")
+        for el in r.find_all(attrs={"data-sm-source": True}):
+            if not el.has_attr("data-sm-field"): F.append(f"component {cid}: data-sm-source without data-sm-field")
+        for lst in ([r] if r.has_attr("data-sm-list") else []) + r.find_all(attrs={"data-sm-list": True}):
+            n = lst["data-sm-list"]; n_lists += 1; wl = f"component {cid}: list '{n}'"
+            if lst is r: F.append(f"{wl} on the root – a list sits in a block"); continue
+            if lst.has_attr("data-sm-block"): F.append(f"{wl}: the list is not the block itself – put it inside a block")
+            elif not lst.find_parent(attrs={"data-sm-block": True}): F.append(f"{wl} is not in a block")
+            if lst.find_parent(attrs={"data-sm-repeater": True}) or lst.find_parent(attrs={"data-sm-item": True}): F.append(f"{wl} inside a repeater or a row – no list in a list or a repeater")
+            if lst.has_attr("data-sm-repeater"): F.append(f"{wl}: data-sm-repeater and data-sm-list on one element")
+            col = lst.get("data-sm-collection")
+            if not col: F.append(f"{wl} without data-sm-collection")
+            elif col not in cols: F.append(f"{wl}: collection '{col}' is not in sm-package.json → collections[]")
+            rows = [it for it in lst.find_all(attrs={"data-sm-item": True}) if it.find_parent(attrs={"data-sm-list": True}) is lst and not any(p.has_attr("data-sm-item") for p in it.parents if p is not lst and lst in p.parents)]
+            if len(rows) != 1: F.append(f"{wl}: {len(rows)} row templates (data-sm-item) – a list has exactly one; the platform (and the preview) repeat it for the items")
+            for it in rows[:1]:
+                if (it.get("data-sm-item") or "").strip(): F.append(f"{wl}: the row template has a block type – a list has one kind of row")
+                for bad, what in (("data-sm-repeater", "a repeater"), ("data-sm-form", "a form"), ("data-sm-integration", "an embed"), ("data-sm-list", "a list")):
+                    if it.find(attrs={bad: True}): F.append(f"{wl}: {what} in the row – not possible in a list row")
+            d = defs.get(n)
+            if not d or d.get("type") != "list": F.append(f"{wl} is not a field of type list in component.json (run extract_fields.py)"); continue
+            if d.get("collection") != col: F.append(f"{wl}: collection in component.json ({d.get('collection')}) ≠ data-sm-collection ({col})")
+            cd = cols.get(col)
+            for fd in d.get("fields") or []:
+                wf = f"component {cid}: {n}.{fd.get('name')}"
+                if "default" not in fd or fd.get("default") in ("", None): W.append(f"{wf}: row field without a source (item:<key>) or a fixed value"); continue
+                v = fd["default"]
+                if isinstance(v, str) and v.startswith("item:"): item_source_check(wf, fd.get("type"), v, cd, F, W, fd)
+            if "default" in d: list_settings_check(f"component {cid}: {n} (default)", d["default"], cd, item_keys.get(col), F, W)
+        # load more, scroll and filters on the website (spec change 58, Q67)
+        lists_here = {l_["data-sm-list"]: l_ for l_ in r.find_all(attrs={"data-sm-list": True})}
+        def in_list_block(el, n):
+            b = lists_here[n].find_parent(attrs={"data-sm-block": True})
+            return b is not None and el.find_parent(attrs={"data-sm-block": True}) is b
+        def control_place(el, n, what):
+            if n not in lists_here: F.append(f"component {cid}: {what} '{n}': no list data-sm-list=\"{n}\" in the component (spec change 58)"); return False
+            if el.find_parent(attrs={"data-sm-list": True}) or el.find_parent(attrs={"data-sm-item": True}): F.append(f"component {cid}: {what} '{n}' inside the list or a row – put it outside the row, in the block of the list (e.g. below the grid)")
+            elif not in_list_block(el, n): F.append(f"component {cid}: {what} '{n}' is not in the block of the list – it sits in the same data-sm-block as data-sm-list=\"{n}\"")
+            return True
+        def text_field(el, where):
+            f_ = el.get("data-sm-field")
+            if not f_: F.append(f"{where} without data-sm-field – its text is a text field (editable and translatable in the CMS)")
+            elif f_ in defs and defs[f_].get("type") != "text": F.append(f"{where}: field '{f_}' is {defs[f_].get('type')} – a plain text field")
+        for btn in r.find_all(attrs={"data-sm-load-more": True}):
+            n = btn["data-sm-load-more"]; wb = f"component {cid}: load-more button '{n}'"
+            if not control_place(btn, n, "load-more button"): continue
+            text_field(btn, wb)
+            if btn.name != "button": W.append(f"{wb} on a <{btn.name}> – use a <button> (the import sets type=\"button\")")
+            controls.setdefault((cid, n), set()).add("button")
+        for fb in r.find_all(attrs={"data-sm-filterbar": True}):
+            n = fb["data-sm-filterbar"]; wf = f"component {cid}: filter bar '{n}'"
+            if not control_place(fb, n, "filter bar"): continue
+            controls.setdefault((cid, n), set()).add("filterbar")
+            if fb.has_attr("data-sm-logic") and fb["data-sm-logic"] not in ("and", "or"): F.append(f"{wf}: data-sm-logic must be and or or")
+            groups = fb.find_all(attrs={"data-sm-filter-group": True})
+            if not groups: F.append(f"{wf} without a group data-sm-filter-group=\"<category-key>\""); continue
+            cd = cols.get(lists_here[n].get("data-sm-collection")) or {}
+            kids = _cat_children(cd.get("categories"))
+            for g in groups:
+                k = g["data-sm-filter-group"]; wg = f"{wf}: group '{k}'"
+                if k not in kids: F.append(f"{wg}: '{k}' is not a category of collection {cd.get('slug')}")
+                elif not kids[k]: F.append(f"{wg}: category '{k}' has no subcategories – a filter group is a main category with children (give flat categories a main category above them; items name only their subcategory)")
+                ty = g.get("data-sm-filter-type")
+                if ty not in FILTER_TYPES: F.append(f"{wg}: data-sm-filter-type must be buttons, buttons_multi or select")
+                if g.has_attr("data-sm-logic") and g["data-sm-logic"] not in ("and", "or"): F.append(f"{wg}: data-sm-logic must be and or or")
+                alls = g.find_all(attrs={"data-sm-filter-all": True})
+                if len(alls) != 1: F.append(f"{wg}: {len(alls)} elements with data-sm-filter-all – exactly one template (the button or option \"All\"); the platform makes one per subcategory"); continue
+                t_ = alls[0]
+                if ty == "select" and not (t_.name == "option" and t_.find_parent("select") is not None): F.append(f"{wg}: a select group has the <option> \"All\" in a <select> as its template")
+                if ty in ("buttons", "buttons_multi") and t_.name != "button": W.append(f"{wg}: the template is a <{t_.name}> – use a <button>")
+                text_field(t_, f"{wg}: the template data-sm-filter-all")
+                for x in g.find_all(attrs={"data-sm-field": True}):
+                    if x is not t_: F.append(f"{wg}: '{x['data-sm-field']}' – only the template has a data-sm-field; other buttons/options are examples for the preview and the import leaves them out")
+        for x in r.find_all(attrs={"data-sm-filter-group": True}):
+            if not x.find_parent(attrs={"data-sm-filterbar": True}): F.append(f"component {cid}: group '{x['data-sm-filter-group']}' outside a data-sm-filterbar")
+        for x in r.find_all(attrs={"data-sm-filter-all": True}):
+            if not x.find_parent(attrs={"data-sm-filter-group": True}): F.append(f"component {cid}: data-sm-filter-all outside a data-sm-filter-group")
+    # item: values on templates and pages
+    lay_ids = set((sm.get("layout") or {}).get("header") or []) | set((sm.get("layout") or {}).get("footer") or [])
+    comp_cols, on_page = {}, {}   # component -> collections of the templates it holds item: values for; -> regular pages
+    def top_item_values(c, vals):
+        out = []
+        for d in c.get("fields", []):
+            if d.get("type") in ("list", "repeater", "form"): continue
+            v = vals.get(d.get("name"), d.get("default"))
+            if isinstance(v, str) and v.startswith("item:"): out.append((d, v))
+        return out
+    for cid in lay_ids:
+        c = comps.get(cid)
+        if c and top_item_values(c, {}): F.append(f"component {cid}: item: values in a layout component (header/footer) – only on a detail template")
+    for pj_ in sorted(glob.glob(os.path.join(pkg, "pages", "*.json"))):
+        rel = "pages/" + os.path.basename(pj_)
+        try: page = json.load(open(pj_, encoding="utf-8"))
+        except Exception: continue
+        tcol = tpl_files.get(rel)
+        for pl in page.get("components", []):
+            cid = pl.get("component", "").split("/")[-1]; c = comps.get(cid)
+            if not c: continue
+            vals = pl.get("fields") or {}
+            tv = top_item_values(c, vals)
+            if tv:
+                if tcol is None: F.append(f"{rel}: {cid} has item: values ({', '.join(v for _, v in tv[:3])}) – a component with values from the item belongs to a detail template, not to a regular page (spec change 57)")
+                else:
+                    comp_cols.setdefault(cid, set()).add(tcol)
+                    for d, v in tv:
+                        item_source_check(f"{rel}: {cid}.{d.get('name')}", d.get("type"), v, cols.get(tcol), F, W, d)
+                        dv = d.get("default")
+                        if dv not in (None, v) and not (isinstance(dv, str) and dv == v): F.append(f"component {cid}: {d.get('name')}: default ≠ {v} – the source belongs to the field of the component (all placements)")
+            elif tcol is None: on_page.setdefault(cid, []).append(rel)
+            def fn(where, d, v, in_row):
+                if isinstance(v, str) and v.startswith("item:") and in_row: F.append(f"{rel}: {where[len(cid) + 1:] if where.startswith(cid) else where}: {v} in a repeater row – a value from the item only on a field of the component itself or in the row of a list (Q65 a)")
+            _walk_vals(c.get("fields", []), vals, fn, cid)
+            for d in c.get("fields", []):
+                if d.get("type") == "list": list_pl.setdefault((cid, d.get("name")), []).append((f"{rel}: {cid}.{d.get('name')}", vals.get(d.get("name")), tcol is not None))
+                if d.get("type") == "list" and d.get("name") in vals:
+                    list_settings_check(f"{rel}: {cid}.{d['name']}", vals[d["name"]], cols.get(d.get("collection")), item_keys.get(d.get("collection")), F, W)
+    # per list over all placements: fixed selection (Q66 a), load more / scroll (spec change 58)
+    for cid, c in comps.items():
+        for d in c.get("fields", []):
+            if not isinstance(d, dict) or d.get("type") != "list": continue
+            n = d.get("name"); dflt = d.get("default") if isinstance(d.get("default"), dict) else {}
+            sets = [(w, v if isinstance(v, dict) else dflt, tpl) for w, v, tpl in list_pl.get((cid, n)) or []] or [(f"component {cid}: {n} (default)", dflt, False)]
+            fixed = [w for w, st_, _ in sets if "items" in st_]
+            if fixed and len(fixed) != len(sets):
+                query = [w for w, st_, _ in sets if "items" not in st_]
+                F.append(f"component {cid}: list '{n}': a fixed selection (items) on {', '.join(fixed[:2])} and a query on {', '.join(query[:2])} – manual selection is a setting of the list field (all placements): make two components (spec change 58 f, Q66 a)")
+            ctl = controls.get((cid, n), set())
+            cd_ = cols.get(d.get("collection")) or {}
+            if cd_ and cd_.get("order", "newest") == "newest":
+                for w, st_, tpl in sets:
+                    if "order" not in st_ and "items" not in st_ and not st_.get("random"): W.append(f"{w}: no order on a list of collection {cd_.get('slug')} (order newest) – a list always sorts by a setting and \"newest first\" (creation order) does not exist there: the import takes title A–Z; set order (title, field:<date field> + direction desc, …) (Q65 b)")
+            for w, st_, tpl in sets:
+                nav = st_.get("navigation", "none")
+                if nav == "load_more" and "button" not in ctl and not st_.get("load_more_text"): W.append(f"{w}: navigation load_more without a load-more button (data-sm-load-more=\"{n}\") and without load_more_text – the import falls back to pagination (spec change 58)")
+                if nav == "load_more" and "button" in ctl and st_.get("load_more_text"): W.append(f"{w}: load_more_text is ignored – the text of the load-more button of the component counts")
+                if "button" in ctl and nav != "load_more": W.append(f"{w}: the component has a load-more button but navigation is {nav} – the button stays hidden (navigation load_more + limit)")
+                if tpl and nav in ("load_more", "scroll"): W.append(f"{w}: navigation {nav} on a detail template – loading more does not leave out the current item (known): use a fixed limit without navigation")
+            if ctl or any(st_.get("navigation") in ("load_more", "scroll") for _, st_, _ in sets):
+                jsf = (c.get("files") or {}).get("js")
+                jsp = os.path.join(pkg, "components", cid, jsf) if jsf else None
+                if jsp and os.path.exists(jsp):
+                    js_ = open(jsp, encoding="utf-8").read()
+                    if "sm-list:change" not in js_ and "MutationObserver" not in js_: W.append(f"component {cid}: list '{n}' loads new items on the website (load more, scroll or filters) – component JS that works on the items follows them with the event sm-list:change on the list or a MutationObserver (spec change 58 d)")
+    for cid, cs in comp_cols.items():
+        if len(cs) > 1: F.append(f"component {cid}: item: values on the detail templates of {len(cs)} collections ({', '.join(sorted(cs))}) – one component per collection")
+        if cid in on_page: F.append(f"component {cid}: holds item: values on a detail template and also stands on {', '.join(on_page[cid][:2])} – make an own component for the template (spec change 57)")
+    for cid, c in comps.items():
+        if cid not in comp_cols and cid not in lay_ids and top_item_values(c, {}): F.append(f"component {cid}: item: values in component.json but it is on no detail template")
+    # link values (spec change 57 g)
+    anchors = set(re.findall(r'data-sm-anchor="([^"]+)"', all_html))
+    def link_ok(v):
+        if not isinstance(v, str) or v == "": return True
+        if v.startswith("#"): return v[1:] in anchors
+        return bool(LINK_OK_RE.fullmatch(v))
+    bad = []
+    def lf(where, d, v, in_row):
+        if d.get("type") == "link":
+            for x in (v.values() if isinstance(v, dict) else [v]):
+                if not link_ok(x): bad.append(f"{where} = {x}")
+    for cid, c in comps.items():
+        _walk_vals(c.get("fields", []), {d.get("name"): d.get("default") for d in c.get("fields", []) if isinstance(d, dict)}, lf, f"component {cid}")
+    for pj_ in glob.glob(os.path.join(pkg, "pages", "*.json")):
+        try: page = json.load(open(pj_, encoding="utf-8"))
+        except Exception: continue
+        for pl in page.get("components", []):
+            c = comps.get(pl.get("component", "").split("/")[-1])
+            if c: _walk_vals(c.get("fields", []), pl.get("fields") or {}, lf, f"{os.path.basename(pj_)}: {c['id']}")
+    for b in sorted(set(bad)): F.append(f"{b}: not a valid link – page:<slug>, media:<id>, item:link, a full URL, mailto:, tel: or #<anchor> of a data-sm-anchor; a placeholder such as #facebook is refused by the platform (\"url must be a full url\"): fill in the real URL or leave the field/block out")
+    if n_tpl or n_lists: ok.append(f"collections in components (spec change 57): {n_tpl} detail template(s), {n_lists} list(s)")
+    if controls: ok.append(f"load more and filters on the website (spec change 58): {sum('button' in v for v in controls.values())} load-more button(s), {sum('filterbar' in v for v in controls.values())} filter bar(s)")
 
 def main(pkg):
     F, W, ok = [], [], []
@@ -1495,6 +2157,7 @@ def main(pkg):
             for code, s in ps.items():
                 if code not in codes or code == primary: F.append(f"page {p.get('slug')}: slugs.{code} is not another language of languages")
                 elif not (isinstance(s, str) and re.fullmatch(r"[a-z0-9-]+", s)): F.append(f"page {p.get('slug')}: slugs.{code} (a-z0-9-, without the main item)")
+    collection_checks(pkg, sm, media, albums, slugs, codes, primary, F, W, ok)
     anchors = []
     in_menu = {}  # page slug -> where (every page only once in the whole menu)
     home = sm["pages"][0].get("slug") if sm["pages"] else None
@@ -1578,10 +2241,13 @@ def main(pkg):
             if d["type"] == "repeater":
                 if f'data-sm-repeater="{d["name"]}"' not in h: F.append(f"component {c['id']}: repeater {d['name']} is not in the HTML")
             elif d["type"] == "form": pass   # form_checks
-            elif f'data-sm-field="{d["name"]}"' not in h: F.append(f"component {c['id']}: field {d['name']} is not in the HTML (run extract_fields.py)")
+            elif d["type"] == "list":
+                if f'data-sm-list="{d["name"]}"' not in h: F.append(f"component {c['id']}: list {d['name']} is not in the HTML")
+            elif f'data-sm-field="{d["name"]}"' not in h and f'data-sm-option="{d["name"]}"' not in h and not (d["name"].endswith("_level") and f'data-sm-field="{d["name"][:-6]}"' in h): F.append(f"component {c['id']}: field {d['name']} is not in the HTML (run extract_fields.py)")
             if d.get("album") and d["album"] not in albums: F.append(f"component {c['id']}: unknown album {d['album']}")
             for nm, fd in iter_defs([d]):
                 if fd is not d and fd.get("type") not in FIELD_TYPES: F.append(f"component {c['id']}: field type {fd.get('type')} ({nm})")
+                if isinstance(fd.get("default"), str) and fd["default"].startswith("item:"): continue   # a value from the item (Q65 c): checked in detail_checks
                 if fd.get("type") == "color" and "default" in fd: color_field_value(f"component {c['id']}: color field {nm} (default)", fd.get("default"), tokens, F, W)
                 if fd.get("type") == "option" and "options" in fd:
                     if not (isinstance(fd["options"], list) and fd["options"] and all(isinstance(o, str) and o for o in fd["options"])): F.append(f"component {c['id']}: option {nm}: options must be a list of strings")
@@ -1683,7 +2349,10 @@ def main(pkg):
                 nv += 1
                 if k not in defs: F.append(f"{n}: {cid}: field '{k}' does not exist in the component"); continue
                 d = defs[k]
+                if isinstance(v, str) and v.startswith("item:"): continue   # detail_checks (spec change 57)
+                if d["type"] == "list": continue   # settings: detail_checks
                 if d["type"] == "repeater": row_values(f"{n}: {cid}.{k}", d, v, tokens, F, W)
+                elif isinstance(v, str) and v.startswith("item:"): pass   # a value from the item: detail_checks
                 elif d["type"] == "color": color_field_value(f"{n}: {cid}.{k}", v, tokens, F, W)
                 elif d["type"] == "option" and d.get("options") and v not in d["options"]: F.append(f"{n}: {cid}.{k}: '{v}' is not one of {'|'.join(d['options'])}")
                 elif d["type"] == "form":
@@ -1697,6 +2366,7 @@ def main(pkg):
             if cid in comps and os.path.exists(hp): nh1 += h1_count(comps[cid], open(hp, encoding="utf-8").read(), pl.get("fields") or {})
         if nh1 > 1: W.append(f"{os.path.basename(pj)}: {nh1} h1 on the page (heading levels included) – one h1 per page")
     ok.append(f"{nv} field values in placements checked")
+    detail_checks(pkg, sm, comps, all_html, F, W, ok)
     pref = set()
     for p_ in glob.glob(os.path.join(pkg, "pages", "*.json")) + glob.glob(os.path.join(pkg, "components", "*", "component.json")):
         txt_ = open(p_, encoding="utf-8").read()

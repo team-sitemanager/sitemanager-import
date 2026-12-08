@@ -28,7 +28,14 @@ data-sm-error (or data-msg-success/-error on .s-form__msg), data-sm-redirect (a 
 submit = the label of the submit button. A text per language already in component.json is kept while its primary-language text
 is unchanged; a setting without an attribute keeps its earlier value. A placement keeps its own override object for the form.
 Running text is rich text (spec change 48): a richtext field gets "editor": "inline" ("basic" when a value holds a list) unless
-component.json already has one (kept); internal links inside a text or richtext value (href="/path") become href="page:<slug>"."""
+component.json already has one (kept); internal links inside a text or richtext value (href="/path") become href="page:<slug>".
+Detail templates and lists of a collection (spec change 57): data-sm-source="item:<key>" next to data-sm-field makes the value
+"item:<key>" (the field of the item, on a detail template or in the row of a list; the element's content is only the example).
+An option or colour field may take its value from an options or text field of the item (Q65 c): data-sm-source on a
+data-sm-field with data-sm-options / data-sm-color, or data-sm-option-source="item:<key>" next to data-sm-option.
+<ul data-sm-list="<name>" data-sm-collection="<slug>"> with exactly one row template data-sm-item becomes a field
+{"name", "type": "list", "collection", "fields": [row fields with default item:<key> or a fixed value], "default": settings};
+the settings (categories, filters, order, limit …) are kept from component.json and from every placement (a placement keeps its own object)."""
 import json, os, sys, re, unicodedata
 from bs4 import BeautifulSoup, Tag
 
@@ -147,6 +154,16 @@ def add_field(out, n, t, v, extra, err, cid):
         return
     out[n] = (t, v, extra)
 
+SOURCE_RE = re.compile(r"item:[a-z0-9][a-z0-9_-]*")
+
+def sourced(el, idx, err, cid):
+    """(type, value, extra) of a field; with data-sm-source="item:<key>" the value is that source (spec change 57)."""
+    src = el.get("data-sm-source")
+    if src is None: return field_of(el, idx, err, cid)
+    t, _, ex = field_of(el, idx, [], cid)   # the example content needs no media item
+    if not SOURCE_RE.fullmatch(src): err.append(f"{cid}: field '{el.get('data-sm-field')}': data-sm-source=\"{src}\" (item:<key>)")
+    return t, src, ex
+
 def fields_in(scope, idx, err, cid, include_self=False):
     """Fields of one level: data-sm-field, the heading level of data-sm-tag (<field>_level) and data-sm-option (spec change 45)."""
     out = {}
@@ -157,7 +174,7 @@ def fields_in(scope, idx, err, cid, include_self=False):
         if el.find_parent(attrs={"data-sm-form": True}):
             err.append(f"{cid}: field '{el.get('data-sm-field') or el.get('data-sm-option')}' is inside the form – the import replaces the whole <form>, so fields inside it are lost"); continue
         if el.has_attr("data-sm-field"):
-            n = el["data-sm-field"]; t, v, ex = field_of(el, idx, err, cid)
+            n = el["data-sm-field"]; t, v, ex = sourced(el, idx, err, cid)
             add_field(out, n, t, v, ex, err, cid)
             if el.has_attr("data-sm-tag"):
                 opts = [o for o in el["data-sm-tag"].split("|") if o]
@@ -170,7 +187,11 @@ def fields_in(scope, idx, err, cid, include_self=False):
             n = el["data-sm-option"]; opts = [o for o in el.get("data-sm-options", "").split("|") if o]; attr = el.get("data-sm-option-attr")
             if not opts: err.append(f"{cid}: option '{n}' without data-sm-options")
             v = option_value(el, opts, attr)
-            if opts and v not in opts: err.append(f"{cid}: option '{n}': current value '{v}' is not in data-sm-options")
+            src = el.get("data-sm-option-source")   # Q65 c: the option takes the value of the item (a list row or a detail template)
+            if src is not None:
+                if not SOURCE_RE.fullmatch(src): err.append(f"{cid}: option '{n}': data-sm-option-source=\"{src}\" (item:<key>)")
+                v = src
+            elif opts and v not in opts: err.append(f"{cid}: option '{n}': current value '{v}' is not in data-sm-options")
             add_field(out, n, "option", v, {"options": opts, "target": f"attr:{attr}" if attr else "class"}, err, cid)
     return out
 
@@ -241,6 +262,40 @@ def repeater_def(rep, idx, err, cid):
         rows = rows[:d["max"]]
     return d, rows
 
+def lists_in(scope):
+    """List containers (data-sm-list) of one level: not inside an item or a repeater below scope (spec change 57)."""
+    out = []
+    for el in scope.find_all(attrs={"data-sm-list": True}):
+        p = el.parent; ok = True
+        while p is not None and p is not scope:
+            if p.has_attr("data-sm-item") or p.has_attr("data-sm-repeater") or p.has_attr("data-sm-list"): ok = False; break
+            p = p.parent
+        if ok: out.append(el)
+    return out
+
+def list_rows(lst):
+    """The row templates of a list: data-sm-item elements with no other item/list/repeater between them and the list."""
+    out = []
+    for it in lst.find_all(attrs={"data-sm-item": True}):
+        p = it.parent; ok = True
+        while p is not None and p is not lst:
+            if p.has_attr("data-sm-item") or p.has_attr("data-sm-repeater") or p.has_attr("data-sm-list"): ok = False; break
+            p = p.parent
+        if ok: out.append(it)
+    return out
+
+def list_def(lst, idx, err, cid):
+    n = lst["data-sm-list"]; col = lst.get("data-sm-collection", "")
+    if not col: err.append(f"{cid}: list '{n}' without data-sm-collection")
+    rows = list_rows(lst)
+    if len(rows) != 1: err.append(f"{cid}: list '{n}' has {len(rows)} row templates (data-sm-item) – exactly one; the preview repeats it for the items")
+    d = {"name": n, "type": "list", "collection": col, "fields": []}
+    if rows:
+        if (rows[0].get("data-sm-item") or "").strip(): err.append(f"{cid}: list '{n}': the row template has a block type – a list has one kind of row (data-sm-item without a value)")
+        for k, (t, v, ex) in fields_in(rows[0], idx, err, cid, include_self=True).items():
+            d["fields"].append({"name": k, "type": t, **ex, "default": v})
+    return d
+
 def component_fields(html, idx, err, cid):
     root = BeautifulSoup(html, "html.parser").find(True)
     defs, vals = [], {}
@@ -250,12 +305,16 @@ def component_fields(html, idx, err, cid):
         d, rows = repeater_def(rep, idx, err, cid)
         if d is None: continue
         defs.append(d); vals[d["name"]] = rows
+    for lst in lists_in(root):
+        d = list_def(lst, idx, err, cid)
+        if d["name"] in vals: err.append(f"{cid}: '{d['name']}' is both a field and a list"); continue
+        defs.append(d); vals[d["name"]] = {}
     return defs, vals
 
 def button_notes(html, cid, warn):
     """Platform buttons (spec change 39): <a class="c-btn" data-sm-field="<name>_link"> with <span class="c-btn__label" data-sm-field="<name>_text">."""
     for a in BeautifulSoup(html, "html.parser").find_all(class_="c-btn"):
-        if a.name == "button" and (a.get("type") == "submit" or a.has_attr("data-form-submit")): continue
+        if a.name == "button" and (a.get("type") == "submit" or a.has_attr("data-form-submit") or a.has_attr("data-sm-load-more")): continue   # submit; load more = one text field (spec change 58)
         lab = a.find(class_="c-btn__label"); fn = a.get("data-sm-field")
         shown = (lab or a).get_text(strip=True)[:30]
         if a.name == "a" and not fn and not a.find_parent(attrs={"data-sm-field": True}) and not a.find_parent(attrs={"data-sm-menu": True}):
@@ -414,8 +473,9 @@ def keep_meta(new, old, sub=False):
         od = o.get(d["name"])
         if not od: continue
         for k in KEEP:
-            if k in od and (k != "editor" or d["type"] == "richtext"): d[k] = od[k]
+            if k in od and (k != "editor" or d["type"] == "richtext") and (k != "row_label" or d["type"] == "repeater"): d[k] = od[k]
         if sub and d["type"] == "option" and "default" in od: d["default"] = od["default"]   # default for a new row (spec change 45, Q52)
+        if d["type"] == "list": keep_meta(d["fields"], od.get("fields", []), True)
         if d["type"] == "repeater":
             if "blocks" in d:
                 ob = {b.get("name"): b for b in od.get("blocks", []) if isinstance(b, dict)}
@@ -483,7 +543,7 @@ def set_albums(defs, alb, prefix=""):
     for d in defs:
         key = prefix + d["name"]
         if d["type"] == "image" and key in alb: d["album"] = alb[key]
-        if d["type"] == "repeater":
+        if d["type"] in ("repeater", "list"):
             set_albums(d.get("fields") or [], alb, key + ".")
             for b in d.get("blocks") or []: set_albums(b["fields"], alb, key + ".")
 
@@ -508,6 +568,7 @@ def summary(d):
     if d["type"] == "repeater" and "blocks" in d: return d["name"] + "[" + ",".join(b["name"] for b in d["blocks"]) + "]"
     if d["type"] == "repeater": return d["name"] + "[]"
     if d["type"] == "form": return d["name"] + f"{{form: {len(d['fields'])}}}"
+    if d["type"] == "list": return d["name"] + f"<{d.get('collection')}: " + ",".join(f["name"] for f in d["fields"]) + ">"
     return d["name"]
 
 def main(pkg):
@@ -527,6 +588,14 @@ def main(pkg):
         block_labels(defs)
         option_defaults(defs, vals)
         link_values(defs, vals, warn, cid, idx)
+        olds = {d.get("name"): d for d in comp.get("fields", []) if isinstance(d, dict)}
+        for d in defs:
+            if d["type"] != "list": continue
+            rowv = {f["name"]: f["default"] for f in d["fields"]}
+            link_values(d["fields"], rowv, warn, f"{cid}.{d['name']}", idx)
+            for f in d["fields"]: f["default"] = rowv[f["name"]]
+            od = olds.get(d["name"]) or {}
+            if isinstance(od.get("default"), dict): vals[d["name"]] = od["default"]   # the settings (spec change 57)
         set_editors(defs, vals)
         set_albums(defs, comp.get("albums", {}))
         for d in defs: d["default"] = vals[d["name"]]
@@ -540,11 +609,11 @@ def main(pkg):
             cid = pl["component"].split("/")[-1]
             if cid not in per: err.append(f"{f}: component {cid} does not exist"); continue
             if per[cid][0].get("type") in ("header", "footer"): err.append(f"{f}: component {cid} (type {per[cid][0]['type']}) – layout component (sm-package.json → layout), not on a page"); continue
-            forms = [d["name"] for d in per[cid][0]["fields"] if d["type"] == "form"]
+            forms = [d["name"] for d in per[cid][0]["fields"] if d["type"] in ("form", "list")]
             old = pl.get("fields") or {}
             pl["fields"] = dict(per[cid][1])
             for n in forms:
-                if isinstance(old.get(n), dict): pl["fields"][n] = old[n]   # the page's own override (recipient, subject, ...)
+                if isinstance(old.get(n), dict): pl["fields"][n] = old[n]   # the page's own override (form: recipient, subject …; list: settings)
         json.dump(page, open(pj, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
     for c, (comp, _) in per.items():
         print(f"{c:10s} {len(comp['fields']):2d} fields: " + ", ".join(summary(d) for d in comp["fields"]))

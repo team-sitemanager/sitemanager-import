@@ -25,7 +25,7 @@ def main(pkg):
     w("- [ ] " + ", ".join(f"{l['name']} (`{l['code']}`, {l['locale']}, folder `/{l['folder']}/`{', primary' if l.get('primary') else ''})" for l in sm["languages"]))
     w("\n### Pages and menu")
     for p in sm["pages"]:
-        kind = "built (components)" if p["status"] == "built" else ("collection page (not imported yet)" if p.get("type") == "collection" else "empty page (placeholder)")
+        kind = ("built (components)" + (f", collection page of `{p.get('collection')}`" if p.get("type") == "collection" else "")) if p["status"] == "built" else (f"collection page of `{p.get('collection')}`" if p.get("type") == "collection" else "empty page (placeholder)")
         w(f"- [ ] page **{tx(p['title'])}** `{'/' if p['slug'] == 'home' else '/' + p['slug']}` – {kind}" + (f", redirect from {p['old_url']}" if p.get("old_url") else "") + (", in the menu" if p.get("menu") else ", not in the menu"))
     def item(m):
         s = tx(m["label"])
@@ -97,6 +97,74 @@ def main(pkg):
     gen = [m["id"] for m in media if m.get("origin") == "generated"]
     if gen: w(f"- [ ] generated images recognisable (description/name): {', '.join(gen)}")
     for v in [m for m in media if m["type"] == "video"]: w(f"- [ ] video `{v['id']}` with poster `{v.get('poster')}`")
+    cols = sm.get("collections") or []
+    if cols:
+        w("\n### Collections (spec change 56; import step Collections, between Media and Components and content)")
+        w(f"- [ ] the project has the **Collections module** (dynamic content); without it the step stops with a link to the modules of the project and the next steps stay locked")
+        bypage = {p["slug"]: p for p in sm["pages"]}
+        for c in cols:
+            pg = bypage.get(c.get("page"), {})
+            w(f"- [ ] collection **{tx(c.get('name'))}** (`{c['slug']}`): collection page **{tx(pg.get('title', c.get('page')))}** (`/{c.get('page')}`), detail pages {'on' if c.get('detail_pages', True) else 'off'}{'' if (c.get('detail') or not c.get('detail_pages', True)) else ' (no detail template in the package: no detail page per item yet)'}, order {c.get('order', 'newest')}")
+            w("  - [ ] fields in this order: " + ", ".join(f"{f.get('label')} (`{f['key']}`, {f['type']}" + (", decimals" if f.get("decimals") else "") + (", with time" if f.get("time") else "") + (", in the list" if f.get("list") else "") + (", required" if f.get("required") else "") + (": " + " / ".join(o.get("label", o.get("value")) + (" (default)" if o.get("default") else "") for o in f.get("options", [])) if f.get("options") else "") + ")" for f in c.get("fields", [])))
+            def tree(cs): return ", ".join(tx(x.get("label")) + (f" ({tree(x['children'])})" if x.get("children") else "") for x in cs)
+            if c.get("categories"): w("  - [ ] categories (tree): " + tree(c["categories"]))
+            if c.get("filters"): w("  - [ ] filters: " + ", ".join(f"{tx(f.get('label'))} (default {'yes' if f.get('default') else 'no'})" for f in c["filters"]))
+            if c.get("relations"): w("  - [ ] connections: " + ", ".join(f"{r.get('label')} → {r.get('collection')} ({'multiple' if r.get('multiple') else 'one'})" for r in c["relations"]))
+            pth = os.path.join(pkg, "collections", c["slug"] + ".jsonl")
+            items = [json.loads(l) for l in open(pth, encoding="utf-8").read().splitlines() if l.strip()] if os.path.exists(pth) else []
+            npub = sum(1 for i in items if i.get("published", True) is not False)
+            w(f"  - [ ] {len(items)} items ({npub} published, {len(items) - npub} draft), one row per language of the project; a second run adds 0")
+            if items:
+                w("\n  | # | Key | Title | Slug | SEO title | Categories / filters | Fields filled | Redirect from |\n  |---|---|---|---|---|---|---|---|")
+                for n, i in enumerate(items, 1):
+                    cf = ", ".join(i.get("categories", []) + [k for k, v in (i.get("filters") or {}).items() if v])
+                    fl = ", ".join(k for k, v in (i.get("fields") or {}).items() if v not in (None, "", [], {}))
+                    w(f"  | {i.get('order', n)} | `{i.get('key')}` | {tx(i.get('title'))} | {tx(i.get('slug')) or '–'} | {tx((i.get('seo') or {}).get('title')) or '–'} | {cf or '–'} | {fl or '–'} | {i.get('old_url') or '–'} |")
+                w("")
+            olds = [i for i in items if i.get("old_url")]
+            if olds: w(f"  - [ ] {len(olds)} redirects of old_url: " + (f"to the detail page `/{c.get('page')}/<slug>` of the item" if c.get("detail") else f"to the collection page `/{c.get('page')}`"))
+            for t in (c.get("detail") or {}).get("templates") or []:
+                w(f"  - [ ] detail template **{t.get('label')}** (`{c['slug']}/{t.get('key')}`, `{t.get('file')}`; spec change 57): a hidden detail page (page_type 1) registered as template of the collection, every item's detail page = this page, `/{c.get('page')}/<slug>` shows the item (e.g. `/{c.get('page')}/{tx(items[0].get('slug')) if items else '…'}`) with its SEO title/description")
+                w("  - [ ] the import's own item of the template is a draft in a category the lists do not show (not in any list, not on the site)")
+                try: tp = J(t["file"])
+                except Exception: tp = {"components": []}
+                for pl in tp.get("components", []):
+                    cc = json.load(open(os.path.join(pkg, pl["component"], "component.json"), encoding="utf-8"))
+                    vals = pl.get("fields") or {}
+                    src = [f"{k} ← {v}" for k, v in vals.items() if isinstance(v, str) and v.startswith("item:")]
+                    lst = [f"list `{d['name']}` ({json.dumps(vals.get(d['name'], d.get('default')) or {}, ensure_ascii=False)}; without the current item)" for d in cc.get("fields", []) if d.get("type") == "list"]
+                    w(f"    - [ ] {cc.get('name')} (`{cc['id']}`): " + ("; ".join(x for x in ["values from the item: " + ", ".join(src) if src else "", ", ".join(lst)] if x) or "fixed content only (the same for every item)"))
+    lists = []
+    for pf in sorted(__import__("glob").glob(os.path.join(pkg, "pages", "*.json"))):
+        pj = json.load(open(pf, encoding="utf-8"))
+        for pl in pj.get("components", []):
+            cc = json.load(open(os.path.join(pkg, pl["component"], "component.json"), encoding="utf-8"))
+            for d in cc.get("fields", []):
+                if d.get("type") == "list": lists.append((os.path.basename(pf), cc, d, (pl.get("fields") or {}).get(d["name"], d.get("default")) or {}))
+    if lists:
+        w("\n### Lists of a collection (renderlist, spec change 57)")
+        for pf, cc, d, st_ in lists:
+            rf = ", ".join(f"{f['name']} ← {f.get('default')}" for f in d.get("fields", []))
+            w(f"- [ ] `{pf}` · **{cc.get('name')}** (`{cc['id']}.{d['name']}`): list of `{d.get('collection')}` with settings {json.dumps(st_, ensure_ascii=False)} (missing = all categories, any, no filter, order of the collection, limit 0); row: {rf}; the row template appears once in the CMS, the items fill it")
+            # load more, scroll and filters on the website (spec change 58)
+            hp = os.path.join(pkg, "components", cc["id"], (cc.get("files") or {}).get("html", "component.html"))
+            hh = open(hp, encoding="utf-8").read() if os.path.exists(hp) else ""
+            btn = re.search(r'<[^>]*data-sm-load-more="%s"[^>]*>' % re.escape(d["name"]), hh)
+            groups = re.findall(r'data-sm-filter-group="([^"]+)"[^>]*data-sm-filter-type="([^"]+)"', hh) if re.search(r'data-sm-filterbar="%s"' % re.escape(d["name"]), hh) else []
+            nav = st_.get("navigation", "none")
+            if nav in ("load_more", "scroll") or btn or groups:
+                col_ = next((c_ for c_ in sm.get("collections") or [] if c_.get("slug") == d.get("collection")), {})
+                kids = {}
+                def walk_(cs):
+                    for c_ in cs or []:
+                        kids[c_.get("key")] = [x.get("label") if isinstance(x.get("label"), str) else next(iter((x.get("label") or {}).values()), x.get("key")) for x in c_.get("children") or []]; walk_(c_.get("children"))
+                walk_(col_.get("categories"))
+                if nav == "load_more":
+                    w(f"    - [ ] website: {st_.get('limit') or 'all'} item(s) at first; " + ("the button of the component (`data-loadmore`, text from its field) " if btn else f"the platform button (\"{st_.get('load_more_text')}\") " if st_.get("load_more_text") else "no button and no load_more_text: pagination + a notice ") + f"loads {st_.get('limit') or 'all'} more each time and disappears at the end; Open data of `{d.get('collection')}` is on")
+                elif nav == "scroll": w(f"    - [ ] website: {st_.get('limit') or 'all'} item(s) at first, the next ones load while scrolling (no button); Open data of `{d.get('collection')}` is on")
+                elif btn: w("    - [ ] the load-more button stays hidden (navigation is not load_more)")
+                for g, ty in groups:
+                    w(f"    - [ ] filter bar group `{g}` ({ty}): \"All\" + one {'option' if ty == 'select' else 'button'} per subcategory ({', '.join(kids.get(g) or []) or '–'}); the active one has .s-active; filtering shows the matching items (and the load-more button again when there are more); the example buttons of the package are gone")
     lay = sm.get("layout") or {}
     w("\n### Layout (header/footer as page components in the layout)")
     for area in ("header", "footer"):
@@ -130,7 +198,7 @@ def main(pkg):
                 v = vals.get(d["name"]) or []
                 if "blocks" in d: return f"{d['name']}[{len(v)}: {', '.join(r.get('_block', '?') for r in v)}]"
                 return f"{d['name']}[{len(v)}]"
-            fd = [rows(d) if d["type"] == "repeater" else d["name"] for d in c["fields"]]
+            fd = [rows(d) if d["type"] == "repeater" else (d["name"] + f"<list {d.get('collection')}>" if d["type"] == "list" else d["name"]) for d in c["fields"]]
             e = c.get("effect"); note = []
             if c.get("over_hero"): note.append("lies over the hero (over_hero)")
             if c.get("integrations"): note.append("embed: " + ", ".join(c["integrations"]))

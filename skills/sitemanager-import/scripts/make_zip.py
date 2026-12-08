@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 """make_zip.py <package> [outdir] – sitemanager-import skill, spec sm-package/2.
 Builds the zip to upload as a source: sm-package.json sits in the root of the zip (no wrapping folder).
-Refuses before zipping: files outside the whitelist, hidden files, symlinks, paths with '..',
+Refuses before zipping: files outside the whitelist (.jsonl only in collections/), hidden files, symlinks, paths with '..',
 a package larger than 100 MB, and a package for which check_package.py reports errors.
 Name: <client-slug>_sm<spec>_<YYYY-MM-DD>_<HHMM>.zip (unique per delivery; default outdir = the package's parent).
 After zipping: reads the zip again and compares every file (CRC) with the original."""
 import json, os, sys, zipfile, subprocess, datetime, zlib
 
 WHITELIST = {".json", ".html", ".css", ".js", ".md", ".txt", ".jpg", ".jpeg", ".png", ".gif", ".webp", ".svg", ".mp4",
-             ".mp3", ".pdf", ".docx", ".xlsx", ".pptx"}   # audio and documents
+             ".mp3", ".pdf", ".docx", ".xlsx", ".pptx",   # audio and documents
+             ".jsonl"}                                     # items of a collection, only in collections/ (spec change 56)
 MAX = 100 * 1024 * 1024
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -22,6 +23,7 @@ def main(pkg, outdir=None):
             if os.path.islink(p): errors.append(f"symlink: {rel}"); continue
             if ".." in rel.split("/") or rel.startswith("/"): errors.append(f"path: {rel}"); continue
             if os.path.splitext(f)[1].lower() not in WHITELIST: errors.append(f"file type not allowed: {rel}"); continue
+            if f.lower().endswith(".jsonl") and not rel.startswith("collections/"): errors.append(f".jsonl only in collections/: {rel}"); continue
             entries.append((p, rel)); total += os.path.getsize(p)
     if total > MAX: errors.append(f"package {total/1e6:.1f} MB > 100 MB")
     if not os.path.exists(os.path.join(pkg, "sm-package.json")): errors.append("sm-package.json is missing in the root")

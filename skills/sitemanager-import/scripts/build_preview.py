@@ -14,8 +14,19 @@ Optional lighter image for the preview only: preview/assets/<stem>-<width>.webp 
 package image ../../<path>/<stem>.<ext> (width/height scaled).
 Every <ul data-sm-menu> gets the menu of sm-package.json → menu in the markup of the platform's [:swmenu:]
 template (boilerplate: li > a.c-nav__item, submenu div.c-nav__sub > ul), like the import renders it.
-Run as `build_preview.py --menu <package>` to print that markup (to paste into component.html)."""
-import json, os, sys, re, html, glob, unicodedata
+Run as `build_preview.py --menu <package>` to print that markup (to paste into component.html).
+Collections (spec change 57): `build_preview.py <package> <collection>-<key>` builds the preview of a detail template
+(collections[].detail.templates[], file pages/<collection>-<key>.json) with the FIRST published item: every field with
+data-sm-source="item:<key>" gets the value of that item. A list (data-sm-list + data-sm-collection) repeats its one row template
+for the items of collections/<slug>.jsonl with the settings of the placement (categories, match, filters, order, direction,
+limit, items; on a detail template without the current item); item:link points to the preview of the detail template.
+Load more, scroll and filters (spec change 58): a list with a load-more button (data-sm-load-more), a filter bar
+(data-sm-filterbar) or navigation load_more/scroll gets every matching item in a <template> and a small preview script:
+the filter groups get one button/option per subcategory (a copy of the data-sm-filter-all template, the example buttons
+are left out, as in the import), .s-active on the active one, "load more" adds `limit` rows and gets .s-hidden at the end,
+and every change dispatches sm-list:change on the list (new rows are new elements, as on the website)."""
+import json, os, sys, re, html, glob, unicodedata, copy
+from bs4 import BeautifulSoup
 
 def read(p): return open(p, encoding="utf-8").read()
 
@@ -67,8 +78,9 @@ def buttons_css(st):
     """The button look from stylesheet.json → buttons[] as the import writes it to the platform's Buttons element (spec change 52):
     colours per type and theme (light/dark, the closest data-theme wins through inherited custom properties), padding, radius and the
     border (<width> solid <colour>, drawn as a box-shadow like the platform: it does not add to the size; currentColor follows the text
-    colour, also on hover). Font and focus come from the same item (the platform's style AI sets them in the real project)."""
+    colour, also on hover). Own types (e.g. light) the same way (spec change 59). Font and focus come from the same item (the platform's style AI sets them in the real project)."""
     light, dark, rules = [], [], []
+    font0 = next((b.get("font") for b in st.get("buttons", []) if isinstance(b, dict) and b.get("font")), None)   # a type without font gets the first font (spec change 59 d)
     for b in st.get("buttons", []):
         t = b.get("type")
         if not t: continue
@@ -80,7 +92,7 @@ def buttons_css(st):
         bm = BORDER_RE.fullmatch(str(b.get("border") or ""))
         ring = f"box-shadow:0 0 0 {bm.group(1)} {bm.group(2)};" if bm else ""
         decl = f"background:var(--btn-{t}-bg);color:var(--btn-{t}-fg);" + ring + \
-               (f"font:{b['font']};" if b.get("font") else "") + (f"padding:{b['padding']};" if b.get("padding") else "") + (f"border-radius:{b['radius']};" if b.get("radius") else "")
+               (f"font:{b.get('font') or font0};" if (b.get("font") or font0) else "") + (f"padding:{b['padding']};" if b.get("padding") else "") + (f"border-radius:{b['radius']};" if b.get("radius") else "")
         rules.append(f'.c-btn[data-button-type="{t}"]{{{decl}}}\n.c-btn[data-button-type="{t}"]:hover,.c-btn[data-button-type="{t}"]:focus-visible{{background:var(--btn-{t}-hbg);color:var(--btn-{t}-hfg);}}')
     head = f":root,[data-theme=\"light\"]{{{';'.join(light)}}}\n[data-theme=\"dark\"]{{{';'.join(dark)}}}" if light else ""
     return "/* buttons from stylesheet.json → buttons[] (preview) */\n" + head + "\n" + "\n".join(rules)
@@ -114,13 +126,117 @@ def platform_css(sm, st):
         print(f"note: no preview stand-in for platform_classes {ver!r}; the platform classes are unstyled in the preview"); return ""
     return read(p) + "\n" + buttons_css(st)
 
+# ---- collections (spec change 57) ----
+def load_items(pkg, slug):
+    p = os.path.join(pkg, "collections", slug + ".jsonl")
+    return [json.loads(l) for l in open(p, encoding="utf-8") if l.strip()] if os.path.exists(p) else []
+
+def ordered(col, items):
+    its = [i for i in items if i.get("published", True) is not False]
+    if col.get("order") == "manual": its.sort(key=lambda i: i.get("order") or 10**6)
+    return its
+
+def pick(col, items, st, current=None):
+    """Items of a list with its settings (the platform's renderlist, roughly): random and navigation are not simulated."""
+    its = [i for i in ordered(col, items) if not current or i.get("key") != current.get("key")]
+    st = st if isinstance(st, dict) else {}
+    if st.get("items"):
+        by = {i["key"]: i for i in its}; its = [by[k] for k in st["items"] if k in by]
+    else:
+        cats = st.get("categories")
+        if cats:
+            m = all if st.get("match") == "all" else any
+            its = [i for i in its if m(c in (i.get("categories") or []) for c in cats)]
+        fdef = {f["key"]: f.get("default", False) for f in col.get("filters") or []}
+        for k, v in (st.get("filters") or {}).items():
+            its = [i for i in its if (i.get("filters") or {}).get(k, fdef.get(k, False)) == v]
+        o = st.get("order")
+        if o == "title": its.sort(key=lambda i: str(i.get("title")))
+        elif o and o.startswith("field:"): its.sort(key=lambda i: str((i.get("fields") or {}).get(o[6:], "")))
+        if st.get("direction") == "desc": its.reverse()
+    if st.get("limit"): its = its[:int(st["limit"])]
+    return its
+
+PV_LIST_JS = r"""(() => {   /* preview only: load more, scroll and filters of a list (spec change 58) – on the website SM Filter of the platform does this */
+  document.querySelectorAll('template[data-pv-rows]').forEach(tpl => {
+    const name = tpl.dataset.pvRows, blk = tpl.closest('[data-sm-block]') || tpl.parentElement;
+    const list = blk.querySelector('[data-sm-list="' + name + '"]'); if (!list) return;
+    const rows = [...tpl.content.children], limit = +list.dataset.pvLimit || 0, nav = list.dataset.pvNav || 'none';
+    const btn = blk.querySelector('[data-sm-load-more="' + name + '"]'), bar = blk.querySelector('[data-sm-filterbar="' + name + '"]');
+    const step = limit || rows.length, sel = {};
+    let shown = step;
+    const match = r => {
+      const cats = (r.dataset.pvCats || '').split(' '), gs = Object.keys(sel).filter(g => sel[g].length);
+      if (!gs.length) return true;
+      const res = gs.map(g => { const grp = bar.querySelector('[data-sm-filter-group="' + g + '"]');
+        return (grp.dataset.smLogic || 'or') === 'and' ? sel[g].every(c => cats.includes(c)) : sel[g].some(c => cats.includes(c)); });
+      return ((bar && bar.dataset.smLogic) || 'and') === 'or' ? res.some(Boolean) : res.every(Boolean);
+    };
+    const render = ev => {
+      const fit = rows.filter(match);
+      list.replaceChildren(...fit.slice(0, shown).map(r => r.cloneNode(true)));
+      if (btn) btn.classList.toggle('s-hidden', nav !== 'load_more' || shown >= fit.length);
+      if (ev) list.dispatchEvent(new CustomEvent('sm-list:change', { bubbles: true }));
+    };
+    if (btn) btn.addEventListener('click', () => { shown += step; render(true); });
+    if (nav === 'scroll' && limit && 'IntersectionObserver' in window) {
+      const s = document.createElement('div'); s.style.height = '1px'; list.after(s);
+      new IntersectionObserver(es => { if (es[0].isIntersecting && shown < rows.filter(match).length) { shown += step; render(true); } }).observe(s);
+    }
+    if (bar) bar.querySelectorAll('[data-sm-filter-group]').forEach(g => {
+      const key = g.dataset.smFilterGroup, ty = g.dataset.smFilterType, sl = g.querySelector('select'); sel[key] = [];
+      if (ty === 'select' && sl) { sl.addEventListener('change', () => { const o = sl.selectedOptions[0]; sel[key] = o && o.dataset.pvFilter ? [o.dataset.pvFilter] : []; shown = step; render(true); }); return; }
+      g.querySelectorAll('[data-pv-filter]').forEach(b => b.addEventListener('click', e => {
+        e.preventDefault(); const v = b.dataset.pvFilter;
+        sel[key] = !v ? [] : ty === 'buttons_multi' ? (sel[key].includes(v) ? sel[key].filter(x => x !== v) : [...sel[key], v]) : [v];
+        g.querySelectorAll('[data-pv-filter]').forEach(x => x.classList.toggle('s-active', x.dataset.pvFilter ? sel[key].includes(x.dataset.pvFilter) : !sel[key].length));
+        shown = step; render(true);
+      }));
+    });
+    render(false);
+  });
+})();
+"""
+
+def cat_tree(col):
+    """category key -> (parent key, [child keys]) over the whole tree, and key -> label."""
+    par, kids, lab = {}, {}, {}
+    def walk(cs, parent):
+        for c in cs or []:
+            if not isinstance(c, dict): continue
+            par[c.get("key")] = parent; lab[c.get("key")] = c.get("label")
+            kids[c.get("key")] = [x.get("key") for x in c.get("children") or [] if isinstance(x, dict)]
+            walk(c.get("children"), c.get("key"))
+    walk(col.get("categories"), None)
+    return par, kids, lab
+
 def main(pkg, page="home"):
     J = lambda *p: json.load(open(os.path.join(pkg, *p), encoding="utf-8"))
     sm, st, media = J("sm-package.json"), J("stylesheet.json"), {m["id"]: m for m in J("media.json")}
+    cols = {c["slug"]: c for c in sm.get("collections") or []}
+    items = {s_: load_items(pkg, s_) for s_ in cols}
+    tpl_name = {}   # collection slug -> preview name of its (first) detail template
+    for s_, c in cols.items():
+        t_ = ((c.get("detail") or {}).get("templates") or [None])[0]
+        if t_: tpl_name[s_] = os.path.splitext(os.path.basename(t_["file"]))[0]
     entry = next((p for p in sm["pages"] if p["slug"] == page), None)
+    current, cur_col = None, None
+    if not entry and page in tpl_name.values():   # a detail template: preview with the first item
+        cur_col = next(s_ for s_, n_ in tpl_name.items() if n_ == page)
+        first = ordered(cols[cur_col], items[cur_col])
+        if not first: print(f"collection {cur_col} has no published item for the preview"); return 1
+        current = first[0]; t_ = cols[cur_col]["detail"]["templates"][0]
+        sd = dict(current.get("seo") or {})
+        entry = {"slug": page, "status": "built", "file": t_["file"], "meta": {"title": sd.get("title") or current.get("title"), "description": sd.get("description", ""),
+                 "og_title": sd.get("og_title"), "og_description": sd.get("og_description"), "og_image": sd.get("og_image") or "media:", "structured_data": sd.get("structured_data")}}
+        entry["meta"] = {k: v for k, v in entry["meta"].items() if v}
+        hp_ = next((p for p in sm["pages"] if p.get("file")), None)
+        home_meta = dict((hp_ or {}).get("meta") or {}); home_meta.update(J(hp_["file"]).get("meta") or {} if hp_ else {})
+        for k in ("favicon", "theme_color"):
+            if k in home_meta: entry["meta"].setdefault(k, home_meta[k])
     if not entry or entry.get("status") != "built": print(f"page {page} is not a built page in sm-package.json"); return 1
     pag = J(entry.get("file", f"pages/{page}.json"))
-    meta = dict(entry.get("meta") or {}); meta.update(pag.get("meta") or {})  # pages/<slug>.json wins
+    meta = dict(entry.get("meta") or {}); meta.update({k: v for k, v in (pag.get("meta") or {}).items() if not current})  # pages/<slug>.json wins
     prim = next((x["code"] for x in sm["languages"] if x.get("primary")), None)
     for k, v in list(meta.items()):
         if isinstance(v, dict) and k != "structured_data": meta[k] = v.get(prim) or next(iter(v.values()))
@@ -139,6 +255,101 @@ def main(pkg, page="home"):
         if ow and oh and int(ow.group(1)) > w:
             tag = tag.replace(ow.group(0), f' width="{w}"').replace(oh.group(0), f' height="{round(int(oh.group(1)) * w / int(ow.group(1)))}"')
         return tag
+    def txt(v):
+        return v.get(prim) or next(iter(v.values()), "") if isinstance(v, dict) else ("" if v is None else str(v))
+    def item_value(it, key, col, raw=False):
+        if key == "link": return (tpl_name[col] + ".html") if col in tpl_name else "#"
+        if key == "title": return txt(it.get("title"))
+        if key in ("seo_title", "seo_description"): return txt((it.get("seo") or {}).get(key[4:]))
+        v = (it.get("fields") or {}).get(key)
+        fd = next((f for f in cols[col].get("fields") or [] if f["key"] == key), {})
+        if raw: return txt(v)
+        if fd.get("type") == "options":
+            return txt(next((o.get("label") for o in fd.get("options") or [] if o.get("value") == v), v))
+        return v if isinstance(v, str) and v.startswith("media:") else txt(v)
+    def fill_option(el, val, opts, attr):   # Q65 c: the item's value becomes the class or attribute value
+        if attr: el[attr] = val; return
+        el["class"] = [c_ for c_ in el.get("class", []) if c_ not in opts] + ([val] if val else [])
+    def fill(el, val):
+        if el.has_attr("data-sm-options") and el.has_attr("data-sm-field") and not el.has_attr("data-sm-option"):
+            return fill_option(el, val, el["data-sm-options"].split("|"), None)
+        if el.has_attr("data-sm-color") and el.has_attr("data-sm-field"):
+            return   # a colour from the item: the preview keeps the example colour
+        if el.name == "img":
+            m = media.get(str(val).split(":", 1)[1]) if str(val).startswith("media:") else None
+            if not m: return
+            el["src"] = m.get("url") or ("../" + m["file"]); el["alt"] = txt(m.get("alt"))
+            for k in ("width", "height"):
+                if m.get(k): el[k] = str(m[k])
+            if el.has_attr("style"): del el["style"]
+        elif el.name == "a": el["href"] = val
+        elif el.name in ("svg", "video", "audio"): return
+        else:
+            el.clear(); el.append(BeautifulSoup(re.sub(r'href="page:([a-z0-9-]+)', lambda m_: f'href="{m_.group(1)}.html', str(val)), "html.parser"))
+    def collections_fill(h, pl, comp):
+        if "data-sm-list" not in h and not (current and ("data-sm-source" in h or "data-sm-option-source" in h)): return h
+        soup = BeautifulSoup(h, "html.parser")
+        defs = {d.get("name"): d for d in comp.get("fields", []) if isinstance(d, dict)}
+        for lst in soup.find_all(attrs={"data-sm-list": True}):
+            col = lst.get("data-sm-collection"); rows = lst.find_all(attrs={"data-sm-item": True})
+            if col not in cols or not rows: continue
+            row = rows[0]; d = defs.get(lst["data-sm-list"]) or {}
+            st_ = (pl.get("fields") or {}).get(lst["data-sm-list"]) if isinstance((pl.get("fields") or {}).get(lst["data-sm-list"]), dict) else d.get("default")
+            name = lst["data-sm-list"]; blk = lst.find_parent(attrs={"data-sm-block": True}) or lst.parent
+            btn = blk.find(attrs={"data-sm-load-more": name}); bar = blk.find(attrs={"data-sm-filterbar": name})
+            sd_ = st_ if isinstance(st_, dict) else {}
+            nav, lim = sd_.get("navigation", "none"), int(sd_.get("limit") or 0)
+            live = bool(btn or bar or nav in ("load_more", "scroll"))   # spec change 58
+            its = pick(cols[col], items[col], {k: v for k, v in sd_.items() if k != "limit"} if live else st_, current if col == cur_col else None)
+            par, kids, lab = cat_tree(cols[col])
+            def with_parents(cs):
+                out = []
+                for c_ in cs or []:
+                    while c_ and c_ not in out: out.append(c_); c_ = par.get(c_)
+                return out
+            new = []
+            for it in its:
+                r = copy.copy(row)
+                for el in [r] + r.find_all(attrs={"data-sm-source": True}):
+                    if el.has_attr("data-sm-source"): fill(el, item_value(it, el["data-sm-source"][5:], col, raw=el.has_attr("data-sm-options") and not el.has_attr("data-sm-option")))
+                for el in [r] + r.find_all(attrs={"data-sm-option-source": True}):
+                    if el.has_attr("data-sm-option-source"): fill_option(el, item_value(it, el["data-sm-option-source"][5:], col, raw=True), el.get("data-sm-options", "").split("|"), el.get("data-sm-option-attr"))
+                if live: r["data-pv-cats"] = " ".join(with_parents(it.get("categories")))
+                new.append(r)
+            for x in rows: x.extract()
+            for r in (new[:lim] if live and lim else new): lst.append(copy.copy(r) if live else r)
+            if live:
+                lst["data-pv-limit"] = str(lim); lst["data-pv-nav"] = nav
+                tpl = soup.new_tag("template"); tpl["data-pv-rows"] = name
+                for r in new: tpl.append(r)
+                lst.insert_after(tpl)
+                if btn is not None and (nav != "load_more" or len(new) <= lim or not lim): btn["class"] = btn.get("class", []) + ["s-hidden"]
+                for g in (bar.find_all(attrs={"data-sm-filter-group": True}) if bar is not None else []):
+                    t_ = g.find(attrs={"data-sm-filter-all": True})
+                    if t_ is None: continue
+                    box = t_.find_parent("select") if t_.name == "option" else g
+                    for x in [x for x in box.find_all(t_.name) if x is not t_]: x.extract()   # examples: left out, as in the import
+                    t_["data-pv-filter"] = ""
+                    if t_.name != "option": t_["class"] = t_.get("class", []) + ["s-active"]
+                    after = t_
+                    for k in kids.get(g["data-sm-filter-group"]) or []:
+                        b_ = copy.copy(t_)
+                        for a_ in ("data-sm-filter-all", "data-sm-field"):
+                            if b_.has_attr(a_): del b_[a_]
+                        b_["class"] = [c_ for c_ in b_.get("class", []) if c_ != "s-active"] or None
+                        if b_["class"] is None: del b_["class"]
+                        b_["data-pv-filter"] = k
+                        if t_.name == "option": b_["value"] = k
+                        b_.string = txt(lab.get(k)) or k
+                        after.insert_after(b_); after = b_
+        if current:
+            for el in soup.find_all(attrs={"data-sm-source": True}):
+                if el.find_parent(attrs={"data-sm-list": True}): continue
+                fill(el, item_value(current, el["data-sm-source"][5:], cur_col, raw=el.has_attr("data-sm-options") and not el.has_attr("data-sm-option")))
+            for el in soup.find_all(attrs={"data-sm-option-source": True}):
+                if el.find_parent(attrs={"data-sm-list": True}): continue
+                fill_option(el, item_value(current, el["data-sm-option-source"][5:], cur_col, raw=True), el.get("data-sm-options", "").split("|"), el.get("data-sm-option-attr"))
+        return str(soup)
     MENU = menu_html(sm)
     css, head_h, main_h, foot_h, js_comp, effects = [root_css(st), platform_css(sm, st), container_css(st), read(os.path.join(pkg, st.get("base_css", "base.css")))], [], [], [], [], []
     lay = sm.get("layout") or {}
@@ -154,6 +365,9 @@ def main(pkg, page="home"):
         for mx in sorted(set(re.findall(r'data-sm-max="(\d+)"', h))):   # items beyond the limit are templates only (spec change 55 a)
             r_ = f'[data-sm-max="{mx}"] > [data-sm-item]:nth-child(n+{int(mx) + 1}){{display:none}}'
             if r_ not in css: css.append(r_)
+        h = collections_fill(h, pl, comp)
+        if "data-pv-rows" in h and PV_LIST_JS not in js_comp:
+            js_comp.append(PV_LIST_JS); css.append(".s-hidden{display:none!important}   /* preview: the import adds the CSS of SM Filter */")
         h = fill_menus(h, MENU)
         for integ in sm.get("integrations", []):
             if integ.get("type") == "embed":

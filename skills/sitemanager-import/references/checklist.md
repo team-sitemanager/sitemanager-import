@@ -43,6 +43,7 @@ stylesheet.json
 - [ ] has `colors`, `fonts`, `fonts_source` (object with `url`), `scale`, `buttons`, `base_css`, `base_js`; every colour value equals its token in `:root` of base.css
 - [ ] `container` = the content width and the gutter of `.l-container` in the design (`width`, `gutter`, optional `gutter_tablet`/`gutter_mobile`; px or rem); no `spacing.container` (spec change 54)
 - [ ] the body text is **1rem** (`scale.body` 1rem + `size_px`; `body{font-size:1rem}`; no font-size on `html`/`:root`) and every rem in `base.css` and `component.css` is relative to it (spec change 52)
+- [ ] every button type a component uses (`data-button-type`, the options of a button type field) has an item in `buttons[]`, also an own type (`a-z0-9_-`, e.g. `light`); no button look and no CSS `border` on `.c-btn` in `base.css`; at least one `font` gives the line-height (e.g. `600 16px/1.2 …`) (spec change 59)
 - [ ] every type in `buttons[]` has `padding` (vertical + horizontal, preferably `em`), `radius` and, for an outline button, `border` (`<width> solid <colour>`); colours a token, hex, `rgb()/hsl()`, `transparent` or `currentColor`
 - [ ] roles: if any colour has `palette`, there is exactly one `primary` and one `secondary`, and no family twice; `editor` is `light`/`dark` (or a list); `surface` at most one `dark` and one `light`, only with palette roles; `editor_defaults` uses tokens from `colors[]`; `fonts[].use` is heading/body/accent; `breakpoints` are numbers
 - [ ] colour scales = the `palette` roles only (2–4, never more than 10); every other `#RRGGBB` colour becomes a swatch: at most 20 of them (with roles: all; without roles: only `editor`/`editor_defaults`/`surface` colours)
@@ -93,6 +94,20 @@ Pages
 - [ ] pages contain only `content` components (no header/footer, no `sitewide`); every component exists and its `type` matches
 - [ ] every field of a placement exists in the component; repeater values are lists with known sub-fields and within `max` (with block types: every row has a known `_block` and only the fields of that block); option values are one of `options`; image values are `media:<id>`
 
+Collections (spec changes 56 and 57, only with `collections[]`)
+- [ ] every collection: `slug` a-z0-9- (= `collections/<slug>.jsonl`), `name`, `page` = the one page in `pages[]` with `type: "collection"` and `collection: "<slug>"`; `detail_pages` true/false, `order` manual/newest
+- [ ] keys a-z0-9_-, unique over fields, categories, filters and relations; no field key `key`/`title`/`slug`/`published`/`order`/`seo`/`old_url`; field and option labels English, category/filter labels content
+- [ ] field types `text longtext richtext image number link options date icon audio video file album`; `options` with `{value, label}` and at most one default; `decimals` only on number, `time` only on date; categories max 3 levels; relations to a collection of the package
+- [ ] every line of the `.jsonl` is one valid JSON object (no empty lines, UTF-8 without BOM, `\n`); `key` unique, `title` present, `slug` unique per language (required with detail pages), `seo.title` + `seo.description` with detail pages
+- [ ] every value fits its field type (numbers as numbers, option values, dates `YYYY-MM-DD`, `media:`/`album:`/`page:` exist); categories, filters and relation keys exist; related item keys exist in the target file
+- [ ] `report.md` says the project needs the Collections module and how the detail page looks in the design
+- [ ] detail template (spec change 57): `detail.templates` with one `{key, label, file}`; the file in `pages/` has `"template": "<collection>/<key>"`, no `meta`, and is not in `pages[]`/menu; every field the template shows is in the collection
+- [ ] `item:<key>` values (`data-sm-source` in the HTML) exist and fit the field type; only at the top level of a template component or in a list row; components with `item:` values only on the template
+- [ ] every list: `data-sm-list` + `data-sm-collection`, exactly one row template, settings with existing category/filter/item keys and a valid `order`; the same text comes from the item everywhere (no copies in fixed fields)
+- [ ] spec change 60: a list of a collection with `order: "newest"` has an `order` setting; every item of a collection with categories has a category; an option/colour field from the item (`data-sm-option-source` / `data-sm-source`) uses an `options` or `text` field whose values are `a-z0-9-`
+- [ ] load more and filters (spec change 58): the button `data-sm-load-more` and the filter bar `data-sm-filterbar` are in the block of their list, outside the row, with a text field; every filter group is a category with children, has a valid `data-sm-filter-type` and exactly one `data-sm-filter-all`; the active button is styled with `.s-active`; the placement has `navigation: load_more` + `limit` when there is a button; JS on the items listens to `sm-list:change` (or a MutationObserver); a fixed selection `items` on all placements of the component or on none
+- [ ] no placeholder links (`#`, `#facebook`): a link is `page:`, `media:`, `item:link`, a full URL, `mailto:`, `tel:` or an anchor that exists
+
 JavaScript
 - [ ] every `.js` (outside preview/) parses and is wrapped in an IIFE: `(() => { … })();` – no globals
 
@@ -105,6 +120,6 @@ JavaScript
 ## Zip (make_zip)
 
 - [ ] all checks above pass
-- [ ] only the types `json html css js md txt jpg jpeg png gif webp svg mp4`; no hidden files, no spaces or accents in file names
+- [ ] only the types `json html css js md txt jpg jpeg png gif webp svg mp4 mp3 pdf docx xlsx pptx` (+ `jsonl` only in `collections/`); no hidden files, no spaces or accents in file names
 - [ ] `sm-package.json` in the root of the zip (zip the **contents** of the folder, not the folder); ≤ 100 MB
 - [ ] name `<client-slug>_sm2_<YYYY-MM-DD>_<HHMM>.zip`, a new name for every delivery
