@@ -236,6 +236,11 @@ def main(pkg):
             if lists: note.append("content as a list of blocks (one repeater block per type, rows in this order; the client can add, move and remove them): " + ", ".join(lists))
             rt = list(dict.fromkeys(rich(c["fields"])))
             if rt: note.append("rich text with its text editor, links work (spec change 48): " + ", ".join(rt))
+            for d in [d for d in c["fields"] if d.get("type") == "album"]:   # album list (spec change 64)
+                v = vals.get(d["name"]) or d.get("default") or ""; sl = v[6:] if v.startswith("album:") else v
+                kind = d.get("media_type") or "image"
+                nm = len([m for m in J("media.json") if m.get("album") == sl and (m.get("type") == "file") == (kind == "file")])
+                note.append(f"album list `{d['name']}` = album `{sl}`: all {nm} {'documents' if kind == 'file' else 'images'} in the order of media.json, each from the item template (the first child), the example items gone; a new item in the album appears on the site")
             if root.find(attrs={"data-sm-logo": True}): note.append("logo = [:swlogo:]")
             if root.find(attrs={"data-sm-menu": True}): note.append("menu = [:swmenu:]")
             if root.find(attrs={"data-sm-languages": True}): note.append("languages = [:swlangmenu:]")

@@ -52,6 +52,12 @@ default category from the import).
 Page background (spec change 61, Q71): stylesheet.json → page_background {color, image?, repeat?, size?, position?, attachment?};
 color a token of colors[]/#hex/rgb()/hsl()/transparent, image only gradients and svg data URIs (max 4 KB, no { } ; outside url(); a file =
 warning: not imported), the same background as body/html in base.css (warning), a body background in base.css without page_background (warning).
+Album lists (spec change 64, Q73): an album field on a block element at the top level, its first child = the item template (with an <img>
+an image album, otherwise a document album that needs an <a href>), media_type image|file matching the template, the value (default and
+placements) = an album of albums[] or album:<slug> (error), no markers inside the album (error); warnings for ids or (image album) fixed
+text in the template, an album without items of the template's type or with items of the other type, example images that are not in
+the album or in another order than media.json. An image of the old site (client.domain or a media item's url) outside a field, in
+component.html, component.css or base.css (warning: the import does not change it, e.g. the hidden <img> of a lightbox).
 Output: ✓ passed checks, ⚠ warnings, ✗ errors. Exit code 1 if there are errors."""
 import json, os, sys, re, subprocess, glob, shutil, html as htmlmod
 from bs4 import BeautifulSoup, Tag
@@ -2342,6 +2348,122 @@ def detail_checks(pkg, sm, comps, all_html, F, W, ok):
     if n_tpl or n_lists: ok.append(f"collections in components (spec change 57): {n_tpl} detail template(s), {n_lists} list(s)")
     if controls: ok.append(f"load more and filters on the website (spec change 58): {sum('button' in v for v in controls.values())} load-more button(s), {sum('filterbar' in v for v in controls.values())} filter bar(s)")
 
+ALBUM_CONTAINERS = {"div", "ul", "ol", "section", "article", "aside", "nav", "figure", "li", "header", "footer", "main", "dl"}
+ALBUM_MARKERS = ("data-sm-field", "data-sm-repeater", "data-sm-item", "data-sm-block", "data-sm-option", "data-sm-list", "data-sm-form", "data-sm-album")
+
+def album_slug(v):
+    """The value of an album field: the slug of sm-package.json → albums, or album:<slug> (spec change 64 a)."""
+    return v[6:] if isinstance(v, str) and v.startswith("album:") else v
+
+def album_value(where, v, kind, albums, media_l, F, W):
+    if isinstance(v, str) and v.startswith("item:"): return   # an album of the item on a detail page: detail_checks
+    s_ = album_slug(v)
+    if not (isinstance(s_, str) and s_ in albums): F.append(f"{where}: album '{v}' is not in sm-package.json → albums (value = the album slug or album:<slug>)"); return
+    its = [m for m in media_l if isinstance(m, dict) and m.get("album") == s_]
+    mine = [m for m in its if (m.get("type") == "file") == (kind == "file")]
+    if not mine: W.append(f"{where}: album '{s_}' has no {'documents (media.json type file)' if kind == 'file' else 'images'} – the {'list' if kind == 'file' else 'gallery'} is empty after the import")
+    other = len(its) - len(mine)
+    if other: W.append(f"{where}: album '{s_}' also holds {other} item(s) of another type than the item template ({'documents' if kind != 'file' else 'images'}) – an {kind} album shows only {'images' if kind != 'file' else 'documents'}; put them in their own album")
+
+def album_checks(pkg, comps, media_l, albums, F, W, ok):
+    """Album lists (field type album, spec change 64): the container is a block element, its FIRST child element is the item template;
+    with an <img> it is an image album (src, alt, width/height and a href/data-* to the same image become the item's variables),
+    without one a document album (the a href becomes the file, a link with only text gets the file name). The import fills the
+    container with every item of the album in the order of media.json; the other children are examples for the preview."""
+    by_src = {}
+    for m in media_l:
+        if isinstance(m, dict):
+            for k in ("url", "file"):
+                if m.get(k): by_src[m[k]] = m; by_src["../../" + m[k]] = m
+    n = {"image": 0, "file": 0}
+    for cid, c in comps.items():
+        hp = os.path.join(pkg, "components", cid, "component.html")
+        if not os.path.exists(hp): continue
+        defs = {d.get("name"): d for d in c.get("fields", []) if isinstance(d, dict)}
+        soup = BeautifulSoup(open(hp, encoding="utf-8").read(), "html.parser")
+        for box in soup.find_all(attrs={"data-sm-album": True}):
+            name = box.get("data-sm-field"); w = f"component {cid}: album {name or box['data-sm-album']}"
+            if not name: F.append(f"{w}: data-sm-album without data-sm-field on the same element"); continue
+            if box.name not in ALBUM_CONTAINERS: F.append(f"{w}: the container is a <{box.name}> – an album gives blocks, so the container is a block element (div, ul, section …), never p, span, a, a heading")
+            if box.find_parent(attrs={"data-sm-repeater": True}) or box.find_parent(attrs={"data-sm-list": True}): F.append(f"{w}: an album inside a repeater or list is not supported – put it at the top level of the component")
+            tpl = next((x for x in box.children if isinstance(x, Tag)), None)
+            if tpl is None: F.append(f"{w}: no item template – the first child element of the container is the template of every item"); continue
+            img = tpl if tpl.name == "img" else tpl.find("img")
+            kind = "image" if img is not None else "file"; n[kind] += 1
+            d = defs.get(name) or {}
+            if d and d.get("type") != "album": F.append(f"{w}: field type {d.get('type')} in component.json (must be album; run extract_fields.py)")
+            if d.get("media_type") not in (None, "image", "file"): F.append(f"{w}: media_type must be image or file")
+            elif d.get("media_type") and d["media_type"] != kind: F.append(f"{w}: media_type {d['media_type']} but the item template {'has an <img> (image album)' if kind == 'image' else 'has no <img> (document album)'}")
+            for el in box.find_all(True):
+                hit = [a for a in ALBUM_MARKERS if el.has_attr(a)]
+                if hit: F.append(f"{w}: {hit[0]} inside the album – the import does not read markers there (the variables of an item come from its media item); the album is one field"); break
+            ids = [x.get("id") for x in [tpl] + tpl.find_all(True) if x.has_attr("id")]
+            if ids: W.append(f"{w}: id(s) in the item template ({', '.join(ids[:3])}) – the import removes them (every item would repeat the id); select with classes")
+            if kind == "image":
+                fixed = re.sub(r"\s+", " ", tpl.get_text(" ", strip=True)).strip()
+                if fixed: W.append(f"{w}: fixed text in the item template ('{fixed[:40]}') – it appears with every image (an image album has no text per item; the alt comes from the media item)")
+            else:
+                a_ = tpl if tpl.name == "a" else tpl.find("a")
+                if a_ is None or not a_.has_attr("href"): F.append(f"{w}: a document album (no <img> in the item template) needs an <a href> in the template – it becomes the link to the file")
+            # the examples: images of this album, in the order of media.json
+            vals = [d.get("default")] if d else []
+            for pj in page_jsons(pkg):
+                pg = json.load(open(pj, encoding="utf-8"))
+                for pl in pg.get("components", []):
+                    if pl.get("component", "").split("/")[-1] == cid and name in (pl.get("fields") or {}):
+                        vals.append(pl["fields"][name])
+                        album_value(f"{os.path.relpath(pj, os.path.join(pkg, 'pages')).replace(os.sep, '/')}: {cid}.{name}", pl["fields"][name], kind, albums, media_l, F, W)
+            if d and "default" in d: album_value(f"{w} (default)", d["default"], kind, albums, media_l, F, W)
+            s_ = album_slug(next((v for v in vals if v and not str(v).startswith("item:")), box["data-sm-album"]))
+            if box["data-sm-album"] != s_: W.append(f"{w}: data-sm-album=\"{box['data-sm-album']}\" but the value is '{s_}' (run extract_fields.py)")
+            if kind == "image":
+                ex = [by_src.get((x if x.name == "img" else x.find("img") or {}).get("src", "")) for x in box.children if isinstance(x, Tag)]
+                strange = [x for x in ex if x is None or x.get("album") != s_]
+                if strange: W.append(f"{w}: {len(strange)} example image(s) in the HTML are not items of album '{s_}' – the import shows the album, not the examples")
+                order = [m["id"] for m in media_l if isinstance(m, dict) and m.get("album") == s_ and m.get("type") != "file"]
+                shown = [x["id"] for x in ex if x is not None and x.get("album") == s_]
+                if shown and shown != [i for i in order if i in shown]: W.append(f"{w}: the examples are in another order than media.json – the import shows every item of the album in the order of media.json")
+    if n["image"] or n["file"]: ok.append(f"album fields (album lists): {n['image']} image, {n['file']} document")
+
+IMG_URL_RE = re.compile(r"https?://[^\s\"'<>(),]+", re.I)
+IMG_EXT_RE = re.compile(r"\.(?:jpe?g|png|gif|webp|avif|svg)(?:[?#]|$)", re.I)
+
+def old_site_image_checks(pkg, sm, media_l, W):
+    """An image of the old site outside a field (spec change 64 c): the import only replaces the values of fields, so a fixed URL of the
+    old domain (client.domain, also www. and other subdomains) or of a media item's url stays in the published HTML and breaks when the
+    old site goes away (e.g. the hidden <img> of a lightbox). Fields, the content of a field and of an album, logo, menu, language switch
+    and embed are skipped (the import fills them)."""
+    dom = str((sm.get("client") or {}).get("domain") or "").strip().lower()
+    dom = re.sub(r"^https?://", "", dom).split("/")[0]; dom = dom[4:] if dom.startswith("www.") else dom
+    murls = {m["url"] for m in media_l if isinstance(m, dict) and m.get("url")}
+    def old(u):
+        if u in murls: return True
+        host = re.sub(r"^https?://", "", u, flags=re.I).split("/")[0].split(":")[0].lower()
+        return bool(dom) and (host == dom or host.endswith("." + dom)) and bool(IMG_EXT_RE.search(u.split("?")[0].split("#")[0]))
+    for hp in sorted(glob.glob(os.path.join(pkg, "components", "*", "component.html"))):
+        cid = os.path.basename(os.path.dirname(hp)); soup = BeautifulSoup(open(hp, encoding="utf-8").read(), "html.parser"); hits = []
+        for el in soup.find_all(True):
+            if any(el.find_parent(attrs={a_: True}) for a_ in ("data-sm-album", "data-sm-logo", "data-sm-menu", "data-sm-languages", "data-sm-integration")): continue
+            if el.find_parent(lambda t: t.has_attr("data-sm-field") and t.name != "a"): continue   # the content of a field is its value
+            gov = set()
+            if el.has_attr("data-sm-field") or el.has_attr("data-sm-source"):
+                gov = {"img": {"src", "srcset", "sizes"}, "a": {"href"}, "video": {"src", "poster"}, "audio": {"src"}}.get(el.name, set())
+            if el.name == "source" and el.find_parent(["video", "audio"], attrs={"data-sm-field": True}): gov = {"src"}
+            for a, v in el.attrs.items():
+                if a in gov: continue
+                for u in IMG_URL_RE.findall(" ".join(v) if isinstance(v, list) else str(v)):
+                    if old(u): hits.append(f"<{el.name} {a}> {u}")
+        for cf in ("component.css",):
+            cp = os.path.join(os.path.dirname(hp), cf)
+            if os.path.exists(cp): hits += [f"{cf} url() {u}" for u in IMG_URL_RE.findall(open(cp, encoding="utf-8").read()) if old(u)]
+        if hits:
+            W.append(f"component {cid}: {len(hits)} image(s) of the old site outside a field ({hits[0][:150]}{' …' if len(hits) > 1 else ''}) – the import does not change it, "
+                     f"so it breaks when the old site goes away: make it a field (image/album), or leave the src out and let the JS set it (a lightbox), spec change 64 c")
+    bp = os.path.join(pkg, "base.css")
+    if os.path.exists(bp):
+        hb = [u for u in IMG_URL_RE.findall(open(bp, encoding="utf-8").read()) if old(u)]
+        if hb: W.append(f"base.css: {len(hb)} image(s) of the old site in url() ({hb[0][:80]}) – it breaks when the old site goes away (spec change 64 c)")
+
 def main(pkg):
     F, W, ok = [], [], []
     BASE_CSS[0] = open(os.path.join(pkg, "base.css"), encoding="utf-8").read() if os.path.exists(os.path.join(pkg, "base.css")) else ""
@@ -2708,6 +2830,7 @@ def main(pkg):
                     if not isinstance(v, dict): F.append(f"{n}: {cid}.{k} (form) must be an object that overrides {', '.join(sorted(FORM_OVERRIDE))}")
                     else: form_value_checks(f"{n}: {cid}.{k}", v, codes, F, W, override=True)
                 elif d["type"] == "image" and not str(v).startswith("media:"): F.append(f"{n}: {cid}.{k} must be a media: reference")
+                elif d["type"] == "album": pass   # album_checks (spec change 64)
     for pj in page_jsons(pkg):
         page = json.load(open(pj, encoding="utf-8")); nh1 = 0
         for pl in page.get("components", []):
@@ -2717,6 +2840,8 @@ def main(pkg):
     ok.append(f"{nv} field values in placements checked")
     detail_checks(pkg, sm, comps, all_html, F, W, ok)
     editor_checks(pkg, comps, F, W, ok)
+    album_checks(pkg, comps, media_l, albums, F, W, ok)
+    old_site_image_checks(pkg, sm, media_l, W)
     pref = set()
     for p_ in page_jsons(pkg) + glob.glob(os.path.join(pkg, "components", "*", "component.json")):
         txt_ = open(p_, encoding="utf-8").read()

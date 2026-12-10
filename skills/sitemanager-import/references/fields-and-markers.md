@@ -54,7 +54,7 @@ The import turns `component.html` into a SiteManager code component: the **root*
 | `color` | `data-sm-field` + `data-sm-color="<value>"` on the element that sets a CSS variable in `style` (`data-sm-color="--red-deep" style="--band: var(--red-deep)"`) | **preferably a token of `stylesheet.json → colors[]`** (`--red-deep` or `var(--red-deep)`): the import links the field to that colour scale (shade 500) or swatch of the Color Palette, so it follows the palette; a `#RRGGBB` value stays a fixed colour. A token that is not in `colors[]` is an error |
 | `video` / `audio` | `data-sm-field` on `<video>` / `<audio>` (`src` or `<source>`) | media item required; video poster = a separate `image` field |
 | `icon` | `data-sm-field` on an inline `<svg>` | the SVG is the value: a one-colour svg becomes an icon of the **icon library**, any other svg the **Code** source of the field, unchanged ([Icons](#icons)) |
-| `album` | `data-sm-field` + `data-sm-album="<album-slug>"` on the container of a gallery/slider the client fills | the first child is the item template |
+| `album` | `data-sm-field` + `data-sm-album="<album-slug>"` on the container of a gallery/slider/document list the client fills | an **album list**: the container is a block element, its **first child** is the item template; with an `<img>` an image album, without one a document album; value = the album slug; the import shows **every** item of the album in the order of `media.json` ([Album lists](#album-lists)) |
 | `list` | `data-sm-list="<name>" data-sm-collection="<slug>"` on the container of items of a collection | exactly one row template `data-sm-item`; its fields take `data-sm-source="item:<key>"` or a fixed value; settings per placement (spec change 57, `references/collections.md`). Load more and filters on the website: `data-sm-load-more="<list>"` on a button and `data-sm-filterbar="<list>"` with groups `data-sm-filter-group` / `data-sm-filter-type` / one `data-sm-filter-all`, in the block of the list (spec change 58) |
 | `embed` | `<div data-sm-field="<name>" data-sm-integration="<integration name>"></div>` (empty) | the code comes from `integrations[].code`; never style the widget |
 | `repeater` | `data-sm-repeater="<name>"` on the container, `data-sm-item` on each item (`data-sm-item="<block type>"` for a content group: [Content as a list of blocks](#content-as-a-list-of-blocks)) | sub-fields per item; optional `data-sm-max="n"`. **Every row gets the markup of the FIRST item**: all items have the same markup (only field values differ), the first item contains every field (an optional field = empty element, hidden with `:empty`), no inline `style` per item (an index via `:nth-child()` in CSS or JS). **The container is a block element** (`div`, `ul`, `ol`, `tbody`, `section`), never inside `p`, `h1–h6`, `span`, `a` … (a repeater gives blocks). A title over several lines = one `text` field with `<br>` |
@@ -127,6 +127,26 @@ Spec change 55 a. When the client may choose between media types for one place (
 ```
 
 Icons are the exception: an `icon` field stays one field, the import makes the list (see [Icons](#icons)).
+
+### Album lists
+
+Spec change 64 (Q73; the import is built and tested by the platform). A gallery, slider or document list whose items the client manages in the media library is **one** `album` field: `data-sm-field="<name>" data-sm-album="<album-slug>"` on the container. The import makes it an album list of the platform: every item of the album, in the order of `media.json`, each built from the item template. A new photo in the album appears on the site without touching the component.
+
+```html
+<div class="gallery__photos" data-sm-field="photos" data-sm-album="fotoboek">
+  <a class="gallery__thumb" href="../../media/fotoboek/hal-met-ramen.jpg"><img src="../../media/fotoboek/hal-met-ramen.jpg" alt="…" width="900" height="1200" loading="lazy"></a>
+  <a class="gallery__thumb" href="…"><img src="…" alt="…" width="900" height="1200" loading="lazy"></a>   <!-- examples for the preview -->
+</div>
+```
+
+- **Value** (`component.json → default`, `pages/<slug>.json`): the album slug of `sm-package.json → albums` (`"photos": "fotoboek"`, written by `extract_fields.py` from `data-sm-album`); the import also accepts `album:<slug>`, as in a collection.
+- **Container** = a block element (`div`, `ul`, `ol`, `section` …), never `p`, `span`, `a` or a heading; at the top level of the component (not in a repeater or list).
+- **Item template** = the **first child element**; the other children are examples for the preview only (the import drops them). Give them the images of the album in the order of `media.json` (`check_package.py` warns otherwise); the preview builds the list from the album as the import does.
+- **Image album** – the template has an `<img>`: its `src`, `alt`, `width`/`height` become the variables of the item, and so does every other attribute in the template that points to the same image (a lightbox link `href`, a `data-full`). No fixed text in the template: a `figcaption` or label appears with every image (warning); an image album has no text per item, the alt comes from the media item.
+- **Document album** – the template has no `<img>`: its `<a href>` becomes the link to the file; a link with only text gets the file name. The documents are `media.json` items `type: "file"` (`files/<name>.pdf`) with that album.
+- `extract_fields.py` writes `"media_type": "image"` or `"file"` on the field (from the template); it must match the template.
+- **No markers inside the album** (`data-sm-field`, `data-sm-repeater`, `data-sm-item`, `data-sm-block`, `data-sm-option`): the import does not read them (error). **No ids** in the template (the import removes them, every item would repeat the id; warning).
+- **Lightbox**: the JS reads the items from the album container (`querySelectorAll` on the item class) and never counts on a fixed number. An `<img>` outside the album that shows the large photo (the hidden image of a lightbox) is **not a field**: the import leaves it as it is, so it has **no `src`** (the JS sets it on opening). A `src` to the old site would stay in the published HTML and break when the old site goes away (`check_package.py` warns for every image of the old domain or of a media item's `url` outside a field, also in `component.css`/`base.css`).
 
 ## Running text is rich text
 

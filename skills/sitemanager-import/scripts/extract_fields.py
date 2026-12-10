@@ -5,7 +5,8 @@ writes them into component.json ("fields" with type and default) and fills "fiel
 placement in pages/*.json with the same values (header/footer are layout components: content = default). Images become media: references
 (src looked up in media.json by url or file). One source of truth: the HTML.
 Run it again after every change to a component.html (it overwrites "fields" and placement values).
-Types: embed (data-sm-integration), option (data-sm-options), color (data-sm-color), album (data-sm-album),
+Types: embed (data-sm-integration), option (data-sm-options), color (data-sm-color), album (data-sm-album; value = the album slug,
+"media_type": "image" when the item template – the first child – has an <img>, otherwise "file"; spec change 64),
 video/audio, icon (svg), image (img), link (a: href), repeater, richtext (div with blocks),
 text (the rest; inline <em>/<br>/<strong>/<small>/<span>/<a>; a div without block children is text too).
 Internal link values (paths such as /, /diensten/banden, /contact#form) become page:<slug>[#anchor];
@@ -154,7 +155,10 @@ def field_of(el, idx, err, cid):
         opts = [o for o in el["data-sm-options"].split("|") if o]
         return "option", option_value(el, opts, None), {"options": opts}
     if el.has_attr("data-sm-color"): return "color", el["data-sm-color"], {}
-    if el.has_attr("data-sm-album"): return "album", el["data-sm-album"], {}
+    if el.has_attr("data-sm-album"):   # album list (spec change 64): the first child is the item template; with an <img> an image album, else documents
+        tpl = next((c for c in el.children if isinstance(c, Tag)), None)
+        kind = "image" if tpl is not None and (tpl.name == "img" or tpl.find("img")) else "file"
+        return "album", el["data-sm-album"], {"media_type": kind}
     if el.name in ("video", "audio"):
         ref = src_to_media(el.get("src", "") or (el.find("source") or {}).get("src", ""), idx)
         if not ref: err.append(f"{cid}: {el.name} without a media item in media.json")

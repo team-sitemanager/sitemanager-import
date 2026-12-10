@@ -71,6 +71,8 @@ def main(path, md=False):
     for i in imgs:
         sname = i.get("src", ""); dec = i.find_parent(attrs={"aria-hidden": "true"}) is not None or i.get("alt") == "" and i.get("role") == "presentation"
         short = sname[-40:]
+        js_filled = not sname and i.find_parent(lambda t: t.has_attr("hidden") or t.name == "dialog" or t.has_attr("popover")) is not None
+        if js_filled: continue   # spec change 64 c: the hidden <img> of a lightbox has no src; its JS sets it on opening
         if not re.search(IMG_EXT, sname, re.I): p8.append(f"src not jpg/png/webp/svg: {short}")
         if i.get("alt") is None: p8.append(f"alt missing: {short}")
         if not (i.get("width") and i.get("height")): p8.append(f"width/height missing: {short}")

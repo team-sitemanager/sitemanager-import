@@ -30,7 +30,9 @@ Own detail pages (spec change 62): `build_preview.py <package> <collection>-<ite
 A placement whose own value of a top-level text, rich text, image or link field differs from the default (an own detail page) shows that value.
 Rich text with the block editor (spec change 63): src="media:<id>" → the image, href="item:<collection>/<key>" → the preview of that item,
 and an approximation of the published blocks (columns side by side and stacked on mobile, a row of images, a 16:9 embed, buttons with the
-platform classes); the text style comes from base.css (.field-text)."""
+platform classes); the text style comes from base.css (.field-text).
+Album lists (spec change 64): an album field shows every item of its album in the order of media.json, built from the first child
+(the item template) as the import does; the other children in component.html are examples only."""
 import json, os, sys, re, html, glob, unicodedata, copy
 from bs4 import BeautifulSoup
 
@@ -345,6 +347,48 @@ def main(pkg, page="home"):
                 if el.find_parent(attrs={"data-sm-repeater": True}) or el.find_parent(attrs={"data-sm-list": True}): continue
                 fill(el, v)
         return str(soup)
+    def album_fill(h, pl, comp):
+        """An album field (spec change 64): every item of the album, in the order of media.json, from the first child (the item template),
+        as the import does; an image album gets src, alt, width/height and every attribute that pointed to the template image, a document
+        album the href and (a link with only text) the file name; ids in the template are removed."""
+        albs = [d for d in comp.get("fields", []) if isinstance(d, dict) and d.get("type") == "album"]
+        if not albs: return h
+        soup = BeautifulSoup(h, "html.parser")
+        for d in albs:
+            v = (pl.get("fields") or {}).get(d["name"], d.get("default"))
+            slug = v[6:] if isinstance(v, str) and v.startswith("album:") else v
+            for box in soup.find_all(attrs={"data-sm-field": d["name"], "data-sm-album": True}):
+                tpl = next((x for x in box.children if getattr(x, "name", None)), None)
+                if tpl is None: continue
+                timg = tpl if tpl.name == "img" else tpl.find("img")
+                kind = "image" if timg is not None else "file"
+                its = [m for m in media.values() if m.get("album") == slug and (m.get("type") == "file") == (kind == "file")]
+                orig = timg.get("src") if timg is not None else None
+                out = []
+                for m in its:
+                    c = copy.copy(tpl); url = m.get("url") or ("../" + m["file"])
+                    for x in [c] + c.find_all(True):
+                        if x.has_attr("id"): del x["id"]
+                    if kind == "image":
+                        im = c if c.name == "img" else c.find("img")
+                        for x in [c] + c.find_all(True):
+                            for a_ in list(x.attrs):
+                                if x.attrs[a_] == orig: x[a_] = url
+                        im["src"] = url; im["alt"] = txt(m.get("alt"))
+                        for k in ("srcset", "sizes"):
+                            if im.has_attr(k): del im[k]
+                        for k in ("width", "height"):
+                            if m.get(k): im[k] = str(m[k])
+                    else:
+                        a_ = c if c.name == "a" else c.find("a")
+                        if a_ is not None:
+                            a_["href"] = url
+                            if not a_.find(True): a_.string = os.path.basename(m.get("file") or m.get("url") or "")
+                    out.append(c)
+                box.clear()
+                for c in out: box.append("\n"); box.append(c)
+                if out: box.append("\n")
+        return str(soup)
     def collections_fill(h, pl, comp):
         if "data-sm-list" not in h and not (current and ("data-sm-source" in h or "data-sm-option-source" in h)): return h
         soup = BeautifulSoup(h, "html.parser")
@@ -425,6 +469,7 @@ def main(pkg, page="home"):
             r_ = f'[data-sm-max="{mx}"] > [data-sm-item]:nth-child(n+{int(mx) + 1}){{display:none}}'
             if r_ not in css: css.append(r_)
         h = placement_fill(h, pl, comp)
+        h = album_fill(h, pl, comp)
         h = collections_fill(h, pl, comp)
         if "data-pv-rows" in h and PV_LIST_JS not in js_comp:
             js_comp.append(PV_LIST_JS); css.append(".s-hidden{display:none!important}   /* preview: the import adds the CSS of SM Filter */")
