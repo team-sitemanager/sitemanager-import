@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.0.0-beta.19 – 2026-12-10
+Page background (spec change 61, Q71; the import is built and tested by the platform). A beige design came out white: the platform colours the page with `body { background: var(--color_body-bg) }` (Tokens & Setup, `--color_body-bg` = #fff in the Color Palette), and that rule beats a body background in `base.css`.
+- **`stylesheet.json → page_background`** in every package: `{"color", "image"?, "repeat"?, "size"?, "position"?, "attachment"?}`. `color` = the background of the design as a token of `colors[]` (also for white; `#hex`, `rgb()`/`hsl()`, `transparent` allowed) → the import sets `--color_body-bg`. `image` = a CSS pattern: gradients and/or `url("data:image/svg+xml,…")`, max 4 KB, no `{`, `}`, `;` outside `url()`; the import puts it on `body` in Tokens & Setup. A pattern as a file is not imported yet (only the colour, with a message in Checks): draw it as an svg data URI or a gradient. `base.css` keeps the same body background for the preview. Without `page_background` the import changes nothing.
+- `check_package.py`: errors for a colour that is no token/colour or a token missing from `colors[]`, an unknown key, a missing `color`, an `image` layer other than gradients and svg data URIs, an `image` over 4 KB, `{ } ; #{` outside `url()`, script or `on…=` in the pattern, an invalid `repeat`/`attachment`; warnings for a pattern file (not imported), `var()` inside an svg data URI (an svg image cannot see CSS variables), `page_background` missing while `base.css` sets a background on body/html, and a colour or pattern that differs from `base.css`.
+- `expected_result.py`: the page background in the test plan. `SKILL.md`, `references/spec-summary.md` (new section *Page background*, stylesheet example and roles table), `checklist.md`.
+
 ## 2.0.0-beta.18 – 2026-12-08
 Additions to spec change 57 from the platform's answers to Q65 (spec change 60, decisions Dieter 08-12). Includes 2.0.0-beta.17 back to 2.0.0-beta.14, which were not released separately.
 - **Order** (a, Q65 b): a list sorts by a setting and creation order does not exist there: a list of a collection with `order: "newest"` without `order` gets title A–Z from the import – `check_package.py` warns.

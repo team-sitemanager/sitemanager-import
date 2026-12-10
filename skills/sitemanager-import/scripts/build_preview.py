@@ -24,7 +24,13 @@ Load more, scroll and filters (spec change 58): a list with a load-more button (
 (data-sm-filterbar) or navigation load_more/scroll gets every matching item in a <template> and a small preview script:
 the filter groups get one button/option per subcategory (a copy of the data-sm-filter-all template, the example buttons
 are left out, as in the import), .s-active on the active one, "load more" adds `limit` rows and gets .s-hidden at the end,
-and every change dispatches sm-list:change on the list (new rows are new elements, as on the website)."""
+and every change dispatches sm-list:change on the list (new rows are new elements, as on the website).
+Own detail pages (spec change 62): `build_preview.py <package> <collection>-<item-key>` builds the own page of an item (detail.file in the
+.jsonl) with that item; item:link of such an item points to its own preview; the preview of the template uses the first item without an own page.
+A placement whose own value of a top-level text, rich text, image or link field differs from the default (an own detail page) shows that value.
+Rich text with the block editor (spec change 63): src="media:<id>" → the image, href="item:<collection>/<key>" → the preview of that item,
+and an approximation of the published blocks (columns side by side and stacked on mobile, a row of images, a 16:9 embed, buttons with the
+platform classes); the text style comes from base.css (.field-text)."""
 import json, os, sys, re, html, glob, unicodedata, copy
 from bs4 import BeautifulSoup
 
@@ -126,6 +132,22 @@ def platform_css(sm, st):
         print(f"note: no preview stand-in for platform_classes {ver!r}; the platform classes are unstyled in the preview"); return ""
     return read(p) + "\n" + buttons_css(st)
 
+COLUMN_WIDTHS = ("1-1", "1-2", "2-1", "1-3", "3-1", "1-1-1", "1-2-1", "2-1-1", "1-1-2", "1-1-1-1")
+def editor_css():
+    """Preview only: roughly how Editor.js publishes the blocks of a rich text field with editor full (spec change 63 f)."""
+    cols = "".join(f'[data-sm-columns="{w}"]{{grid-template-columns:{" ".join(x + "fr" for x in w.split("-"))}}}' for w in COLUMN_WIDTHS)
+    return ("/* preview: blocks of the text editor (spec change 63) – on the platform Editor.js publishes them */\n"
+            "[data-sm-columns]{display:grid;gap:var(--gap,2rem);align-items:start}" + cols +
+            "@media (max-width:767.98px){[data-sm-columns]{grid-template-columns:1fr}}"
+            "[data-sm-columns]>div>*+*{margin-top:1em}"
+            "[data-sm-field] img:not([data-sm-field]){display:block;max-width:100%;height:auto}"
+            "[data-sm-field] figure{margin:0}"
+            "figure[data-sm-images]{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:1rem}"
+            "figure[data-sm-images] img{width:100%;height:100%;object-fit:cover}"
+            "[data-sm-field] iframe{display:block;width:100%;height:auto;aspect-ratio:16/9;border:0}"
+            "[data-sm-field] .c-btn-group{display:flex;flex-wrap:wrap;gap:.75rem;margin-block:1em}"
+            "[data-sm-field] hr{border:0;border-top:1px solid currentColor;opacity:.25;margin-block:2em}")
+
 # ---- collections (spec change 57) ----
 def load_items(pkg, slug):
     p = os.path.join(pkg, "collections", slug + ".jsonl")
@@ -219,15 +241,25 @@ def main(pkg, page="home"):
     for s_, c in cols.items():
         t_ = ((c.get("detail") or {}).get("templates") or [None])[0]
         if t_: tpl_name[s_] = os.path.splitext(os.path.basename(t_["file"]))[0]
+    own_pages = {}   # preview name -> (collection, item, file) of an item with an own detail page (spec change 62)
+    for s_, c in cols.items():
+        for it in items[s_]:
+            f_ = (it.get("detail") or {}).get("file") if isinstance(it.get("detail"), dict) else None
+            if f_:
+                n_ = f"{s_}-{it.get('key')}"
+                if n_ in tpl_name.values(): print(f"preview name {n_} of the own page of item {it.get('key')} is also the name of a detail template"); return 1
+                own_pages[n_] = (s_, it, f_)
     entry = next((p for p in sm["pages"] if p["slug"] == page), None)
     current, cur_col = None, None
-    if not entry and page in tpl_name.values():   # a detail template: preview with the first item
-        cur_col = next(s_ for s_, n_ in tpl_name.items() if n_ == page)
-        first = ordered(cols[cur_col], items[cur_col])
-        if not first: print(f"collection {cur_col} has no published item for the preview"); return 1
-        current = first[0]; t_ = cols[cur_col]["detail"]["templates"][0]
+    if not entry and (page in tpl_name.values() or page in own_pages):   # a detail page: the template with its first item, or an own page
+        if page in own_pages: cur_col, current, file_ = own_pages[page]
+        else:
+            cur_col = next(s_ for s_, n_ in tpl_name.items() if n_ == page)
+            first = [i for i in ordered(cols[cur_col], items[cur_col]) if not i.get("detail")]
+            if not first: print(f"collection {cur_col} has no published item without an own page for the preview of the template"); return 1
+            current = first[0]; file_ = cols[cur_col]["detail"]["templates"][0]["file"]
         sd = dict(current.get("seo") or {})
-        entry = {"slug": page, "status": "built", "file": t_["file"], "meta": {"title": sd.get("title") or current.get("title"), "description": sd.get("description", ""),
+        entry = {"slug": page, "status": "built", "file": file_, "meta": {"title": sd.get("title") or current.get("title"), "description": sd.get("description", ""),
                  "og_title": sd.get("og_title"), "og_description": sd.get("og_description"), "og_image": sd.get("og_image") or "media:", "structured_data": sd.get("structured_data")}}
         entry["meta"] = {k: v for k, v in entry["meta"].items() if v}
         hp_ = next((p for p in sm["pages"] if p.get("file")), None)
@@ -257,8 +289,17 @@ def main(pkg, page="home"):
         return tag
     def txt(v):
         return v.get(prim) or next(iter(v.values()), "") if isinstance(v, dict) else ("" if v is None else str(v))
+    def item_href(col, it):
+        if it is None: return "#"
+        if isinstance(it.get("detail"), dict) and it["detail"].get("file"): return f"{col}-{it.get('key')}.html"
+        return (tpl_name[col] + ".html") if col in tpl_name else "#"
+    home_slug = sm["pages"][0]["slug"] if sm["pages"] else "home"
+    def rich_html(v):   # rich text values: page:, item:, media: → preview paths (spec changes 48, 63)
+        v = re.sub(r'href="page:([a-z0-9-]+)', lambda m_: 'href="' + ("index" if m_.group(1) == home_slug else m_.group(1)) + '.html', str(v))
+        v = re.sub(r'href="item:([a-z0-9-]+)/([a-z0-9_-]+)"', lambda m_: 'href="' + item_href(m_.group(1), next((i for i in items.get(m_.group(1), []) if i.get("key") == m_.group(2)), None)) + '"', v)
+        return re.sub(r'src="(media:[^"]+)"', lambda m_: 'src="' + media_url(m_.group(1)) + '"', v)
     def item_value(it, key, col, raw=False):
-        if key == "link": return (tpl_name[col] + ".html") if col in tpl_name else "#"
+        if key == "link": return item_href(col, it)
         if key == "title": return txt(it.get("title"))
         if key in ("seo_title", "seo_description"): return txt((it.get("seo") or {}).get(key[4:]))
         v = (it.get("fields") or {}).get(key)
@@ -285,7 +326,21 @@ def main(pkg, page="home"):
         elif el.name == "a": el["href"] = val
         elif el.name in ("svg", "video", "audio"): return
         else:
-            el.clear(); el.append(BeautifulSoup(re.sub(r'href="page:([a-z0-9-]+)', lambda m_: f'href="{m_.group(1)}.html', str(val)), "html.parser"))
+            el.clear(); el.append(BeautifulSoup(rich_html(val), "html.parser"))
+    def placement_fill(h, pl, comp):
+        """Own values of a placement (an own detail page, spec change 62) for top-level text, rich text, image and link fields."""
+        vals = pl.get("fields") or {}
+        ch = [(d, vals[d["name"]]) for d in comp.get("fields", []) if isinstance(d, dict) and d.get("type") in ("text", "richtext", "image", "link")
+              and d.get("name") in vals and vals[d["name"]] != d.get("default") and not (isinstance(vals[d["name"]], str) and vals[d["name"]].startswith("item:"))]
+        if not ch: return h
+        soup = BeautifulSoup(h, "html.parser")
+        for d, v in ch:
+            v = txt(v) if isinstance(v, dict) else v
+            if d["type"] == "link": v = rich_html(f'href="{v}"')[6:-1] if v.startswith(("page:", "item:")) else (media_url(v) if v.startswith("media:") else v)
+            for el in soup.find_all(attrs={"data-sm-field": d["name"]}):
+                if el.find_parent(attrs={"data-sm-repeater": True}) or el.find_parent(attrs={"data-sm-list": True}): continue
+                fill(el, v)
+        return str(soup)
     def collections_fill(h, pl, comp):
         if "data-sm-list" not in h and not (current and ("data-sm-source" in h or "data-sm-option-source" in h)): return h
         soup = BeautifulSoup(h, "html.parser")
@@ -351,7 +406,7 @@ def main(pkg, page="home"):
                 fill_option(el, item_value(current, el["data-sm-option-source"][5:], cur_col, raw=True), el.get("data-sm-options", "").split("|"), el.get("data-sm-option-attr"))
         return str(soup)
     MENU = menu_html(sm)
-    css, head_h, main_h, foot_h, js_comp, effects = [root_css(st), platform_css(sm, st), container_css(st), read(os.path.join(pkg, st.get("base_css", "base.css")))], [], [], [], [], []
+    css, head_h, main_h, foot_h, js_comp, effects = [root_css(st), platform_css(sm, st), container_css(st), editor_css(), read(os.path.join(pkg, st.get("base_css", "base.css")))], [], [], [], [], []
     lay = sm.get("layout") or {}
     order = [{"component": "components/" + c, "type": "header"} for c in lay.get("header", [])] + \
             [pl for pl in pag["components"] if pl.get("type") not in ("header", "footer")] + \
@@ -365,6 +420,7 @@ def main(pkg, page="home"):
         for mx in sorted(set(re.findall(r'data-sm-max="(\d+)"', h))):   # items beyond the limit are templates only (spec change 55 a)
             r_ = f'[data-sm-max="{mx}"] > [data-sm-item]:nth-child(n+{int(mx) + 1}){{display:none}}'
             if r_ not in css: css.append(r_)
+        h = placement_fill(h, pl, comp)
         h = collections_fill(h, pl, comp)
         if "data-pv-rows" in h and PV_LIST_JS not in js_comp:
             js_comp.append(PV_LIST_JS); css.append(".s-hidden{display:none!important}   /* preview: the import adds the CSS of SM Filter */")

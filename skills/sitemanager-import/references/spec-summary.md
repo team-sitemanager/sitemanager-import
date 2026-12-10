@@ -200,6 +200,17 @@ Spec change 53 (Q60; replaces 51 b). An `icon` field keeps the svg of the design
 
 Spec change 54 (Q61 d). `stylesheet.json → container: {"width": "73.412rem", "gutter": "1.176rem", "gutter_tablet"?, "gutter_mobile"?}` = the content width of `.l-container` in the design (without the sides) and the space at the sides, in px or rem (rem = the body text). The import sets the platform variables `--container-width` (= width + 2 × gutter, the `max-width` of `.l-container`) and `--container-gutter`, with the tablet/mobile gutter in the platform breakpoints (992 / 576 px). `spacing.container` is gone. `check_package.py`: errors for an invalid width/gutter or an unknown key, warnings without `container` (the platform default stays) and for `spacing.container`. The preview uses the same values.
 
+### Page background
+
+Spec change 61 (Q71). `stylesheet.json → page_background: {"color", "image"?, "repeat"?, "size"?, "position"?, "attachment"?}` – **in every package**. The platform colours the page with `body { background: var(--color_body-bg) }` (Tokens & Setup) and the global `--color_body-bg` of the Color Palette (#fff); that rule beats a `body` background in `base.css`. The import sets `--color_body-bg` to `color` (a token becomes its palette variable, e.g. `var(--color-swatch-sand)`; the cookie banner and modals follow it).
+
+- `color` (required): the background of the design as a token `var(--x)` of `colors[]` (preferred, also for white), or `#hex`, `rgb()`/`hsl()`, `transparent`.
+- `image` (optional): a **CSS pattern** – one or more layers `linear-/radial-/conic-gradient()` (also `repeating-`) and/or `url("data:image/svg+xml,…")`, with tokens of the package in the gradients (inside an svg data URI write the colour out, `%23efe6d6`: an svg used as an image cannot see CSS variables); max **4 KB**; no `{`, `}`, `;` outside `url()`, no `#{`, script or `on…=`. `repeat`, `size`, `position`, `attachment` = plain CSS values. The import puts them as `background-image/-repeat/-size/-position/-attachment` on `body` in the sm-package block of Tokens & Setup.
+- A pattern as a **file** (`media:<id>`, `url()` to a png/svg file) is not imported yet: the import sets only the colour and reports it in Checks. Draw the pattern as an svg data URI or a gradient.
+- `base.css` keeps the same background on `body` for the preview (`build_preview.py` uses `base.css`).
+- Without `page_background` the import changes nothing (no fallback to `base.css`): the page stays white.
+- `check_package.py`: errors for a `color` that is no token/colour or a token missing from `colors[]`, an unknown key, an `image` layer other than gradients and svg data URIs, an `image` over 4 KB, `{ } ;` outside `url()`, script, invalid `repeat`/`attachment`; warnings for a pattern file (not imported), `var()` inside an svg data URI, a missing `page_background` while `base.css` sets a body background, and a different colour or pattern in `base.css`.
+
 ### Media choice, stretched links, documents
 
 Spec change 55 (Q61). (a) A choice between media types (image or video) is a repeater with `data-sm-max="1"` and one block type per option, never two media fields side by side; an `icon` field stays one field (the import makes the list Icon / Image (svg) / Code (svg)) – `fields-and-markers.md#choice-between-media-types`. (b) The platform makes every heading `position: relative`: a heading whose link covers its card with `a::after { position: absolute; inset: 0 }` gets `position: static` (warning). (c) A document (pdf, docx, xlsx, pptx) of the old site goes into the package (`media.json` type `file`, `files/`), the link is `media:<id>`; a link to a document on another site is a warning.
@@ -312,13 +323,14 @@ A JSON array:
   "fonts_source": { "type": "google", "url": "https://fonts.googleapis.com/css2?family=…&display=swap" },
   "scale": { "body": { "font": "400 1rem/1.6 var(--sans)", "size_px": 17 }, "h1": { "size": "clamp(2.235rem, calc(1.5rem + 3vw), 4rem)", "line_height": "1.02" } },
   "buttons": [ { "type": "primary", "name": "Primair", "background": "var(--red)", "color": "#fff", "hover": { "background": "var(--red-deep)", "color": "#fff" }, "dark": { "background": "var(--red)", "color": "#fff", "hover": { "background": "var(--red-deep)", "color": "#fff" } }, "padding": ".75em 1.4em", "radius": "4px", "border": "2px solid currentColor", "focus": "…" } ],
+  "page_background": { "color": "var(--white)" },
   "links": {}, "spacing": {}, "container": { "width": "73.412rem", "gutter": "1.176rem" }, "radius": {}, "motion": {}, "image_grade": null,
   "breakpoints": { "mobile": 576, "tablet": 992, "desktop": 1200 },
   "base_css": "base.css", "base_js": "base.js"
 }
 ```
 
-Required: `colors` (token, name, value, role), `fonts` (token, family, fallback, weights, role), `fonts_source` (object `{type, url}`), `scale`, `buttons`, `base_css`, `base_js`. Values equal to `:root` in `base.css`. Names and roles are content (client's language). `stylesheet.json` describes design decisions, not how the platform stores them: one package works for every platform version (the import has an adapter per version).
+Required: `colors` (token, name, value, role), `fonts` (token, family, fallback, weights, role), `fonts_source` (object `{type, url}`), `scale`, `buttons`, `base_css`, `base_js`; and in every package `page_background` (spec change 61: without it the page stays white on the platform). Values equal to `:root` in `base.css`. Names and roles are content (client's language). `stylesheet.json` describes design decisions, not how the platform stores them: one package works for every platform version (the import has an adapter per version).
 
 **Roles for the platform** (optional, but give them: without roles the platform's AI has to guess):
 
@@ -331,6 +343,7 @@ Required: `colors` (token, name, value, role), `fonts` (token, family, fallback,
 | `editor_defaults` | `{"light": {"text", "background"}, "dark": {"text", "background"}}` as tokens from `colors[]` | the fixed rows Default Text and Background of the text editor |
 | `fonts[].use` | `heading`, `body`, `accent` | the fonts for headings and body text (without `use`: `scale.h1.font` and `scale.body.font`) |
 | `breakpoints` | `{"mobile": 576, "tablet": 992, "desktop": 1200}` in px | global breakpoints (newer platform versions) |
+| `page_background` | `{"color", "image"?, "repeat"?, "size"?, "position"?, "attachment"?}` (spec change 61; [Page background](#page-background)) | `--color_body-bg` of the Color Palette = `color`; a CSS pattern on `body` in Tokens & Setup |
 | `container` | `{"width", "gutter", "gutter_tablet"?, "gutter_mobile"?}` in px or rem (spec change 54) | `--container-width` (= width + 2 × gutter) and `--container-gutter` of the platform, also in the breakpoints |
 
 - **Colour scales and swatches**: only a colour with `palette` becomes a colour scale (family) of the Color Palette (shade 500 = exactly that colour, the platform calculates the other shades; max 10 families). **Every other colour with a `#RRGGBB` value becomes a swatch** `--color-swatch-<name>`: one exact value, no shades, **max 20**, not counted in the 10 families. Without any `palette` role only the colours with `editor`, `editor_defaults` or `surface` become a swatch (the platform AI sets the palette). Order for the 20 swatches: `editor`/`editor_defaults` colours first, then `surface`, then the rest; a colour with the same value as a family or an earlier swatch reuses that one. So: 2–4 roles (primary, secondary, optionally accent/neutral; never more than 10) and at most 20 other `#RRGGBB` colours. Drop near-duplicates (a line colour that is a tint of another colour) or write them as `rgba()`/`color-mix()` in the CSS; a colour without a `#RRGGBB` value is neither a family nor a swatch. White and black are the fixed text-editor colours.

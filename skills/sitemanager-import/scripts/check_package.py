@@ -49,9 +49,12 @@ Q65: a list without order on a collection with order newest (warning: the import
 may take item:<key> of an options or text field of the collection, whose values must be valid class/attribute values (a-z0-9-);
 an item without a category in a collection with categories (warning: it is in no list; a collection without categories gets one
 default category from the import).
+Page background (spec change 61, Q71): stylesheet.json → page_background {color, image?, repeat?, size?, position?, attachment?};
+color a token of colors[]/#hex/rgb()/hsl()/transparent, image only gradients and svg data URIs (max 4 KB, no { } ; outside url(); a file =
+warning: not imported), the same background as body/html in base.css (warning), a body background in base.css without page_background (warning).
 Output: ✓ passed checks, ⚠ warnings, ✗ errors. Exit code 1 if there are errors."""
 import json, os, sys, re, subprocess, glob, shutil, html as htmlmod
-from bs4 import BeautifulSoup
+from bs4 import BeautifulSoup, Tag
 
 REQUIRED_FILES = ["sm-package.json", "stylesheet.json", "media.json", "base.css", "base.js", "design-log.md", "report.md", "preview/index.html", "effects/README.md"]
 SYSTEM_DIRS = {"pages", "components", "effects", "media", "logos", "video", "audio", "files", "preview", "collections"}
@@ -71,9 +74,13 @@ TAG_LEVELS = ("h1", "h2", "h3", "h4", "h5", "h6")
 VOID_EL = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"}
 BASE_CSS = [""]   # base.css of the package
 ICON_KINDS = {}   # icon fields: library (one colour) / code (the svg of the design)
-EDITORS = ("inline", "basic", "heading", "full")
+EDITORS = ("inline", "basic", "heading", "default", "full")   # spec change 63: default = the project's Text Editor Settings (the old full), full = everything on
 SENTENCE_RE = re.compile(r"[.!?…]\s+[A-ZÀ-ÖØ-Þ0-9€\"'“(]")
 INLINE = {"p", "h1", "h2", "h3", "h4", "h5", "h6", "span", "a", "em", "strong", "small", "b", "i", "label", "button", "q", "cite", "time", "abbr", "sup", "sub"}
+
+def page_jsons(pkg):
+    """Every JSON file under pages/, also in subfolders (an own detail page of an item: pages/<collection>/<key>.json, spec change 62)."""
+    return sorted(glob.glob(os.path.join(pkg, "pages", "**", "*.json"), recursive=True))
 
 def split_sel(group):
     """Split a selector list at top-level commas (not inside :is(), :not(), :has() …)."""
@@ -832,6 +839,123 @@ def container_checks(st, F, W, ok):
         if not 600 <= w <= 2400: W.append(f"stylesheet.json → container.width = {c['width']} ({w:.0f} px): the width of the content without the gutters – unusual (600–2400 px)")
         ok.append(f"container: content {c['width']} + gutter {c['gutter']} (--container-width {w + 2 * g:.0f} px)" + (f", tablet {c['gutter_tablet']}" if c.get("gutter_tablet") else "") + (f", mobile {c['gutter_mobile']}" if c.get("gutter_mobile") else ""))
 
+# ---------- page background (spec change 61, Q71) ----------
+PB_KEYS = ("color", "image", "repeat", "size", "position", "attachment")
+PB_COLOR_RE = re.compile(r"var\(\s*--[\w-]+\s*\)|#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})|(?:rgba?|hsla?)\([^()]*\)|transparent", re.I)
+PB_URL_RE = re.compile(r"url\(\s*(?:\"([^\"]*)\"|'([^']*)'|([^)\"']*))\s*\)", re.I)
+PB_GRAD_RE = re.compile(r"(?:repeating-)?(?:linear|radial|conic)-gradient\(", re.I)
+
+def _top_split(v, sep=","):
+    """split on sep at depth 0, outside quotes"""
+    out, d, q, cur = [], 0, None, ""
+    for ch in v:
+        if q:
+            cur += ch
+            if ch == q: q = None
+            continue
+        if ch in "\"'": q = ch
+        elif ch == "(": d += 1
+        elif ch == ")": d -= 1
+        if ch == sep and d == 0: out.append(cur); cur = ""
+        else: cur += ch
+    out.append(cur)
+    return [x.strip() for x in out]
+
+def _norm_css(v):
+    return re.sub(r"\s+", " ", re.sub(r"\s*([,()])\s*", r"\1", str(v))).strip().lower()
+
+def page_background_checks(pkg, st, tokens_root, F, W, ok):
+    """stylesheet.json → page_background (spec change 61): the platform colours the page with body { background: var(--color_body-bg) }
+    (Tokens & Setup), which beats a body background in base.css; the import sets --color_body-bg to page_background.color and puts a CSS
+    pattern (gradients and/or svg data URIs, max 4 KB) as background-image/-repeat/-size/-position/-attachment on body."""
+    colors = {c.get("token") for c in (st.get("colors") or []) if isinstance(c, dict)}
+    # the background of body/html in base.css (for the preview)
+    base = BASE_CSS[0] or ""
+    bcol, bimg = None, None
+    for sels, decl in css_rules(re.sub(r":root\s*\{[^}]*\}", "", base)):
+        if not any(s in ("body", "html") for s in sels): continue
+        for k, v in decl.items():
+            if k == "background":
+                img = [l for l in _top_split(v) if PB_GRAD_RE.search(l) or PB_URL_RE.search(l)]
+                if img: bimg = v
+                cm = PB_COLOR_RE.findall(PB_URL_RE.sub("", re.sub(r"(?:repeating-)?(?:linear|radial|conic)-gradient\((?:[^()]|\([^()]*\))*\)", "", v)))
+                if cm: bcol = cm[-1]
+            elif k == "background-color": bcol = v
+            elif k == "background-image" and v.strip().lower() != "none": bimg = v
+    pb = st.get("page_background")
+    if pb is None:
+        if bcol or bimg:
+            W.append(f"stylesheet.json → page_background is missing while base.css sets a background on body/html ({bcol or bimg}): the platform keeps its own page colour (--color_body-bg, usually white) – add \"page_background\": {{\"color\": \"{bcol if bcol and bcol.startswith('var(') else 'var(--<token>)'}\"}} (spec change 61)")
+        return
+    if not isinstance(pb, dict): F.append("stylesheet.json → page_background must be an object {\"color\", \"image\"?, \"repeat\"?, \"size\"?, \"position\"?, \"attachment\"?} (spec change 61)"); return
+    for k in pb:
+        if k not in PB_KEYS: F.append(f"stylesheet.json → page_background.{k}: unknown key ({', '.join(PB_KEYS)})")
+    col = pb.get("color"); col_ok = False
+    if col is None: F.append("stylesheet.json → page_background.color is missing (the background colour of the design, a token of colors[], also when it is white; spec change 61)")
+    elif not (isinstance(col, str) and PB_COLOR_RE.fullmatch(col.strip())):
+        F.append(f"stylesheet.json → page_background.color = {col!r}: a token var(--x) of colors[], #hex, rgb()/hsl() or transparent" + (" (write the token as var(--x))" if isinstance(col, str) and col.strip().startswith("--") else ""))
+    else:
+        t = re.match(r"var\(\s*(--[\w-]+)", col.strip())
+        if t and t.group(1) not in colors: F.append(f"stylesheet.json → page_background.color: {t.group(1)} is not a token in stylesheet.json → colors[]")
+        else: col_ok = True
+        if not t: W.append(f"stylesheet.json → page_background.color = {col}: a fixed colour – prefer the token of colors[], so the page follows the palette")
+    img = pb.get("image")
+    n_layers, file_layer = 0, False
+    if img is not None:
+        if not isinstance(img, str) or not img.strip(): F.append("stylesheet.json → page_background.image must be a non-empty CSS string (gradients and/or url(\"data:image/svg+xml,…\"))"); img = None
+    if img is not None:
+        size = len(img.encode("utf-8"))
+        if size > 4096: F.append(f"stylesheet.json → page_background.image is {size / 1024:.1f} KB: max. 4 KB – simplify the pattern (fewer layers, a smaller svg tile)")
+        outside = PB_URL_RE.sub("url()", img)
+        for ch in ("#{", "{", "}", ";"):
+            if ch in outside: F.append(f"stylesheet.json → page_background.image: '{ch}' outside url() is not allowed (the import writes the value into a CSS rule)"); break
+        low = htmlmod.unescape(re.sub(r"%([0-9a-fA-F]{2})", lambda m: chr(int(m.group(1), 16)), img)).lower()
+        if re.search(r"<script|javascript:|\bon[a-z]+\s*=|<foreignobject|<iframe|<object|<embed", low): F.append("stylesheet.json → page_background.image: no script, on…= handlers, javascript: or embedded documents in the pattern")
+        for layer in _top_split(img):
+            if not layer: F.append("stylesheet.json → page_background.image: an empty layer (two commas)"); continue
+            n_layers += 1
+            if layer.lower() == "none": continue
+            if PB_GRAD_RE.match(layer) and layer.endswith(")"):
+                for tk in re.findall(r"var\(\s*(--[\w-]+)", layer):
+                    if tk not in colors and tk not in tokens_root: F.append(f"stylesheet.json → page_background.image: {tk} is not a token of the package (colors[] / :root of base.css)")
+                continue
+            um = PB_URL_RE.fullmatch(layer)
+            if um:
+                u = next(x for x in um.groups() if x is not None).strip()
+                if u.lower().startswith("data:image/svg+xml"):
+                    if "var(" in u: W.append("stylesheet.json → page_background.image: var() inside an svg data URI does not work (an svg used as an image cannot see the page's CSS variables) – write the colour in the svg, e.g. %23efe6d6")
+                    continue
+                if u.lower().startswith("data:"): F.append(f"stylesheet.json → page_background.image: {u[:30]}… – only svg data URIs (data:image/svg+xml) and gradients; draw the pattern as svg or gradient"); continue
+                file_layer = True
+                W.append(f"stylesheet.json → page_background.image: url({u[:60]}) is a file – the import does not import a pattern file yet (only the colour is set, with a message in Checks): draw the pattern as an svg data URI or a gradient (spec change 61 c)"); continue
+            if layer.lower().startswith("media:"):
+                file_layer = True
+                W.append(f"stylesheet.json → page_background.image: {layer} is a file – the import does not import a pattern file yet (only the colour is set): draw the pattern as an svg data URI or a gradient (spec change 61 c)"); continue
+            F.append(f"stylesheet.json → page_background.image: layer {layer[:60]!r} – only linear-/radial-/conic-gradient() (also repeating-) and url(\"data:image/svg+xml,…\")")
+    for k in ("repeat", "size", "position", "attachment"):
+        if k not in pb: continue
+        v = pb[k]
+        if not (isinstance(v, str) and v.strip()) or re.search(r"[{};<>]", v): F.append(f"stylesheet.json → page_background.{k} = {v!r}: a plain CSS value of background-{k}"); continue
+        if k == "attachment" and any(x.strip().lower() not in ("scroll", "fixed", "local") for x in v.split(",")): F.append(f"stylesheet.json → page_background.attachment = {v!r}: scroll, fixed or local")
+        if k == "repeat" and any(x not in ("repeat", "repeat-x", "repeat-y", "no-repeat", "space", "round") for l in v.lower().split(",") for x in l.split()): F.append(f"stylesheet.json → page_background.repeat = {v!r}: repeat, repeat-x, repeat-y, no-repeat, space or round")
+        if img is None: W.append(f"stylesheet.json → page_background.{k} without image has no effect")
+    # same background as base.css (the preview)
+    if col_ok and bcol:
+        a, b = color_of(col, tokens_root), color_of(bcol, tokens_root)
+        same = (a == b) if (a and b) else _norm_css(col) == _norm_css(bcol)
+        if not same: W.append(f"stylesheet.json → page_background.color = {col} differs from the body/html background in base.css ({bcol}): the preview shows another colour than the site – make them the same (spec change 61 d)")
+    elif col_ok and not bcol and (BASE_CSS[0] or ""):
+        c = color_of(col, tokens_root)
+        if not (c and c[:3] == (255, 255, 255)) and _norm_css(col) != "transparent":
+            W.append(f"stylesheet.json → page_background.color = {col}, but base.css sets no background on body: the preview stays white – give body the same background (spec change 61 d)")
+    if isinstance(img, str) and not file_layer:
+        if not bimg: W.append("stylesheet.json → page_background.image is set, but base.css has no background image on body: the preview misses the pattern – give body the same background-image (spec change 61 d)")
+        elif _norm_css(img) not in _norm_css(bimg): W.append("stylesheet.json → page_background.image differs from the background image of body in base.css: the preview shows another pattern than the site – make them the same (spec change 61 d)")
+    elif bimg and img is None:
+        W.append(f"base.css: body/html has a background image ({bimg[:60]}…) but stylesheet.json → page_background has no image: the site will not show it – add it as page_background.image (spec change 61)")
+    if col_ok:
+        ok.append(f"page background: {col}" + (f" + pattern ({n_layers} layer{'s' if n_layers != 1 else ''}, {len(img.encode('utf-8'))} bytes)" if isinstance(img, str) else "") + " → --color_body-bg")
+
 DYN_PSEUDO = re.compile(r"::?(after|before)\b|:(hover|focus|focus-visible|focus-within|active|visited|link|target)\b")
 
 def _select(soup, sel):
@@ -875,7 +999,7 @@ DOC_URL_RE = re.compile(r"https?://[^\s\"'<>()]+?\.(?:pdf|docx?|xlsx?|pptx?)(?=[
 def document_link_checks(pkg, media_l, W, ok):
     """Documents (pdf, docx, xlsx, pptx) of the old site go into the package as media type 'file' (files/), the link is media:<id> (spec change 55 c)."""
     files = glob.glob(os.path.join(pkg, "components", "*", "component.html")) + glob.glob(os.path.join(pkg, "components", "*", "component.json")) + \
-            glob.glob(os.path.join(pkg, "pages", "*.json"))
+            page_jsons(pkg)
     for p in sorted(files):
         t = open(p, encoding="utf-8").read(); hits = sorted({m.group(0) for m in DOC_URL_RE.finditer(t)})
         if hits:
@@ -891,7 +1015,7 @@ SVG_CASE = ("viewBox", "preserveAspectRatio", "gradientUnits", "gradientTransfor
 def svg_case_checks(pkg, F):
     """svg values in component.json and pages/*.json keep the camelCase attributes of SVG (viewBox, not viewbox): an HTML parser lowercases
     them, an XML parser (the icon library) does not read the lowercase name. extract_fields.py writes them right."""
-    files = glob.glob(os.path.join(pkg, "components", "*", "component.json")) + glob.glob(os.path.join(pkg, "pages", "*.json"))
+    files = glob.glob(os.path.join(pkg, "components", "*", "component.json")) + page_jsons(pkg)
     for p in files:
         t = open(p, encoding="utf-8").read()
         bad = [a for a in SVG_CASE if re.search(r"<[a-zA-Z][^<>]*?\s" + a.lower() + r"\s*=", t)]   # case-sensitive: only the lowercase spelling
@@ -1028,6 +1152,8 @@ def platform_checks(pkg, sm, st, comps, tokens_root, F, W, ok):
                 elif bad: F.append(f"component {cid}: {s} sets {', '.join(sorted(bad))} on .c-btn – a component never sets background, color, padding or border-radius of a platform button (stylesheet.json → buttons[]; a new look: an own type in buttons[], spec change 59)")
         # buttons in the HTML
         for el in soup.find_all(class_="c-btn"):
+            rt_ = el.find_parent(attrs={"data-sm-field": True})
+            if rt_ is not None and rt_.name == "div" and not el.has_attr("data-sm-field"): continue   # a button row inside rich text (spec change 63): checked with the value
             n_btn += 1; t = el.get("data-button-type")
             submit = el.name == "button" and (el.get("type") == "submit" or el.has_attr("data-form-submit"))
             loadmore = el.has_attr("data-sm-load-more")   # a load-more button (spec change 58): one text field on the button itself
@@ -1444,6 +1570,9 @@ def collection_checks(pkg, sm, media, albums, slugs, codes, primary, F, W, ok):
                 if b in fd and not isinstance(fd[b], bool): F.append(f"{wf}: {b} must be true/false")
             if "decimals" in fd and (t != "number" or not isinstance(fd["decimals"], bool)): F.append(f"{wf}: decimals only on a number field (true/false)")
             if "time" in fd and (t != "date" or not isinstance(fd["time"], bool)): F.append(f"{wf}: time only on a date field (true/false)")
+            if "editor" in fd:   # spec change 63 a
+                if t != "richtext": F.append(f"{wf}: editor only on a richtext field (this is {t})")
+                elif fd["editor"] not in EDITORS: F.append(f"{wf}: editor '{fd['editor']}' – one of {', '.join(EDITORS)}")
             if t == "options":
                 op = fd.get("options")
                 if not isinstance(op, list) or not op: F.append(f"{wf}: options must be a list of {{value, label, default?}}"); op = []
@@ -1535,7 +1664,14 @@ def collection_checks(pkg, sm, media, albums, slugs, codes, primary, F, W, ok):
             n_items += 1
             k = it.get("key"); wl = f"{rel}:{ln} ({k})"
             for x in set(it) - ITEM_KEYS - {"detail"}: W.append(f"{wl}: unknown key '{x}'")
-            if "detail" in it: F.append(f"{wl}: detail on an item (another template or an own detail page) is not supported yet – every item uses the first template of detail.templates (spec change 57)")
+            if "detail" in it:   # spec change 62 (Q69): an own (freeflow) detail page
+                dt = it["detail"]
+                if not d["dp"]: F.append(f"{wl}: detail on an item of a collection with detail_pages: false")
+                elif not isinstance(dt, dict) or not dt: F.append(f"{wl}: detail must be {{\"file\": \"pages/{s}/<key>.json\"}}")
+                elif "template" in dt: F.append(f"{wl}: detail.template (another template per item) is not supported yet – one template per collection; an own page is detail.file (spec change 62)")
+                elif set(dt) != {"file"}: F.append(f"{wl}: detail: only file ({', '.join(sorted(set(dt) - {'file'}))})")
+                elif not (isinstance(dt["file"], str) and re.fullmatch(r"pages/[a-z0-9][a-z0-9-]*(/[a-z0-9][a-z0-9_-]*)?\.json", dt["file"])): F.append(f"{wl}: detail.file must be pages/<collection>/<item-key>.json (or pages/<name>.json)")
+                else: ITEM_PAGES.setdefault(dt["file"], []).append((s, k, f"{rel}:{ln}"))
             if not (isinstance(k, str) and re.fullmatch(KEY_RE, k)): F.append(f"{wl}: key (a-z0-9_-, English/ASCII)")
             elif k in item_keys[s]: F.append(f"{wl}: duplicate key '{k}'")
             else: item_keys[s].add(k)
@@ -1596,7 +1732,7 @@ def collection_checks(pkg, sm, media, albums, slugs, codes, primary, F, W, ok):
                     tv = _tv(v, codes)
                     if tv is None: F.append(f"{wf}: text or an object per language code"); continue
                     if t == "richtext":
-                        for x in tv: rich_ok(wf, x)
+                        for x in tv: editor_html_check(wf, x, fd.get("editor") or "default", F, W)   # spec change 63: without editor = the project's settings
                     elif any("<" in x and re.search(r"<\s*/?\s*(p|div|ul|ol|script)\b", x, re.I) for x in tv): W.append(f"{wf}: HTML in a {t} field (rich text belongs in a richtext field)")
                 elif t == "number":
                     if isinstance(v, bool) or not isinstance(v, (int, float)): F.append(f"{wf}: a JSON number (not a string)")
@@ -1651,6 +1787,160 @@ def collection_checks(pkg, sm, media, albums, slugs, codes, primary, F, W, ok):
         if os.path.exists(rp) and not re.search(r"collection|collectie", open(rp, encoding="utf-8").read(), re.I): W.append("report.md does not say that the project needs the Collections module (dynamic content) of the platform (spec change 56)")
         ok.append(f"{len(defs)} collection(s) (spec change 56): " + ", ".join(f"{s} ({len(d['fields'])} fields, {len(d['cats'])} categories, {len(d['filters'])} filters, {len(d['rels'])} relations, {len(item_keys.get(s, ()))} items)" for s, d in defs.items()) + f"; {n_items} item lines checked")
 
+# ---- rich text with the block editor: presets and allowed HTML (spec change 63, Q70) ----------------------------
+INLINE_TAGS = {"strong", "em", "u", "s", "sub", "sup", "a", "br", "span"}
+TEXT_BLOCKS = {"inline": {"p"}, "basic": {"p", "ul", "ol", "li"}, "heading": {"h2", "h3", "h4", "h5", "h6"},
+               "default": {"p", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "li"}}
+TEXT_BLOCKS["full"] = TEXT_BLOCKS["default"]
+FULL_ONLY = {"img", "figure", "iframe", "div", "hr"}   # image, row of images, embed, buttons / columns / custom embed, divider
+NO_BLOCK_YET = {"blockquote", "figcaption", "table", "thead", "tbody", "tfoot", "tr", "td", "th", "caption"}
+EMBED_SRC_RE = re.compile(r"https://(www\.youtube\.com/embed/|youtube\.com/embed/|player\.vimeo\.com/video/|www\.google\.[a-z.]+/maps/embed|google\.[a-z.]+/maps/embed)\S*")
+COLUMN_WIDTHS = ("1-1", "1-2", "2-1", "1-3", "3-1", "1-1-1", "1-2-1", "2-1-1", "1-1-2", "1-1-1-1")
+IFRAME_ATTRS = {"src", "title", "width", "height", "allow", "allowfullscreen", "frameborder", "loading", "referrerpolicy"}
+EDCTX = {"media": {}, "buttons": set(), "item_refs": [], "n": 0, "presets": {}}   # filled in main; item_refs checked after the collections are read
+
+def editor_html_check(where, html_, preset, F, W):
+    """A rich text value against the allowed HTML of its editor preset (spec change 63 c, e). full = text, images, a row of 2–4 images,
+    embeds (YouTube, Vimeo, Google Maps), a row of 1–4 buttons, a divider and columns; the import turns it into blocks of Editor.js."""
+    if not isinstance(html_, str) or not html_.strip() or html_.startswith("item:"): return
+    preset = preset if preset in EDITORS else "inline"
+    EDCTX["n"] += 1; EDCTX["presets"][preset] = EDCTX["presets"].get(preset, 0) + 1
+    soup = BeautifulSoup(html_, "html.parser"); bad, warn = [], set()
+    def err(m):
+        if m not in bad: bad.append(m)
+    def link(a, in_btn=False):
+        hr = a.get("href", "")
+        if not hr: err("<a> without href"); return
+        if hr.startswith("item:"):
+            m = re.fullmatch(r"item:([a-z0-9][a-z0-9-]*)/([a-z0-9][a-z0-9_-]*)", hr)
+            if not m: err(f"link {hr} – item:<collection>/<item-key>")
+            else: EDCTX["item_refs"].append((where, m.group(1), m.group(2)))
+        elif hr.startswith("media:"):
+            mi = EDCTX["media"].get(hr[6:])
+            if not mi: err(f"link {hr} does not exist in media.json")
+            elif mi.get("type") != "file" and not in_btn: warn.add(f"link {hr} is a {mi.get('type')} – a link to media: is a document (type file)")
+        elif hr.startswith("page:") and hr[5:].split("#")[0] not in EDCTX.get("pages", set()): err(f"link {hr} – no page {hr[5:].split('#')[0]} in sm-package.json → pages")
+        elif hr.startswith(("/", "../")): warn.add(f"link {hr} – write page:<slug> for a page, item:<collection>/<key> for an item")
+        elif not re.match(r"(page:[a-z0-9-]+(#\S*)?|https?://\S+|mailto:\S+|tel:\S+|#[\w-]+)$", hr): err(f"link {hr} – page:<slug>, item:<collection>/<key>, media:<id>, a full URL, mailto:, tel: or #anchor")
+    def attrs_only(el, ok_):
+        extra = [k for k in el.attrs if k not in ok_]
+        if extra: err(f"<{el.name}> with {', '.join(extra)} – not in the allowed HTML of the text editor")
+    def img_ok(el):
+        attrs_only(el, {"src", "alt", "width", "height", "loading"})
+        src = el.get("src", "")
+        if not src.startswith("media:"): err(f"<img src=\"{src[:40]}\"> – an image in rich text is media:<id> (an image of media.json)")
+        else:
+            mi = EDCTX["media"].get(src[6:])
+            if not mi: err(f"{src} does not exist in media.json")
+            elif mi.get("type") != "image": err(f"{src} is a {mi.get('type')} – an <img> needs an image")
+        if not (el.get("alt") or "").strip(): warn.add("an image without alt text")
+    def walk(el, ctx):
+        for ch in el.children:
+            if not isinstance(ch, Tag): continue
+            n = ch.name
+            if n in NO_BLOCK_YET:
+                if preset in ("default", "full"): warn.add(f"<{n}> has no block in the editor yet: " + {"blockquote": "the import makes plain paragraphs of a quote – on an own detail page a quote is an own component (quote)", "figcaption": "the import makes a paragraph below the image of a caption"}.get(n, "a table stays HTML the client cannot edit") + " (spec change 63 c)")
+                else: err(f"<{n}> – not allowed with editor {preset}")
+                walk(ch, ctx); continue
+            if n in INLINE_TAGS:
+                if n == "a":
+                    if "c-btn" in (ch.get("class") or []):
+                        if ctx != "btngroup": err("a button a.c-btn outside a <div class=\"c-btn-group\">")
+                        attrs_only(ch, {"class", "href", "data-button-type", "target", "rel"})
+                        if ch.get("class") != ["c-btn"]: err(f"button with class {' '.join(ch.get('class'))} – only c-btn (the look comes from data-button-type)")
+                        bt = ch.get("data-button-type")
+                        if not bt: err("a button without data-button-type")
+                        elif EDCTX["buttons"] and bt not in EDCTX["buttons"]: err(f"button type '{bt}' is not in stylesheet.json → buttons[]")
+                        link(ch, True)
+                    else:
+                        if ch.has_attr("class"): warn.add(f"<a class=\"{' '.join(ch['class'])}\"> – the text editor keeps no class on a link (lost at the first edit): style links in rich text via the field, e.g. .field-text a")
+                        attrs_only(ch, {"href", "target", "rel", "title", "class"}); link(ch)
+                elif n == "span": attrs_only(ch, {"data-sm-text-color"})
+                else: attrs_only(ch, set())
+                walk(ch, "inline"); continue
+            if n == "div" and ch.get("data-sm-embed") is not None:
+                if preset != "full": err(f"a custom embed (data-sm-embed) needs editor full")
+                elif ch.get("data-sm-embed") != "custom": err("data-sm-embed=\"custom\"")
+                warn.add("a custom embed (data-sm-embed=\"custom\") – only when it is really needed: the import turns on custom embeds for the field")
+                continue   # the code itself is not checked
+            if n in FULL_ONLY and preset != "full":
+                err(f"<{n}{' class=' + chr(34) + ' '.join(ch.get('class') or []) + chr(34) if ch.get('class') else ''}> – images, buttons, embeds, columns and dividers need editor full (this field: {preset})"); continue
+            if n not in FULL_ONLY and n not in TEXT_BLOCKS[preset]:
+                err(f"<{n}> – not allowed with editor {preset}" + (" (headings: editor heading, default or full)" if n in ("h2", "h3", "h4", "h5", "h6") else " (lists: editor basic, default or full)" if n in ("ul", "ol", "li") else " (h1 is the page title)" if n == "h1" else "")); continue
+            if n == "li" and ch.parent.name not in ("ul", "ol"): err("<li> outside a list")
+            if n in ("ul", "ol") and ctx == "inline": err(f"<{n}> inside an inline element")
+            if n in ("ul", "ol", "li", "p", "h2", "h3", "h4", "h5", "h6", "hr"):
+                attrs_only(ch, {"start"} if n == "ol" else set())
+                if n in ("p", "h2", "h3", "h4", "h5", "h6") and ch.find(["p", "ul", "ol", "div", "figure", "img", "iframe"] + [f"h{i}" for i in range(1, 7)]): err(f"block element inside <{n}>")
+                walk(ch, "list" if n in ("ul", "ol", "li") else n); continue
+            if ctx in ("inline", "list", "p", "h2", "h3", "h4", "h5", "h6"): err(f"<{n}> inside <{ctx if ctx not in ('inline', 'list') else 'a list or inline element'}> – a block of the editor stands on its own"); continue
+            if n == "img": img_ok(ch); continue
+            if n == "figure":
+                imgs = ch.find_all("img", recursive=False)
+                if ch.has_attr("data-sm-images"):
+                    attrs_only(ch, {"data-sm-images"})
+                    if not 2 <= len(imgs) <= 4: (err if len(imgs) > 4 else warn.add)(f"a row of images has {len(imgs)} image(s) – 2 to 4" + (" (one image: <img> or <figure> without data-sm-images)" if len(imgs) == 1 else ""))
+                else:
+                    attrs_only(ch, set())
+                    if len(imgs) != 1: err(f"<figure> with {len(imgs)} images – one image, or a row of 2–4 with data-sm-images")
+                for x in ch.find_all(True, recursive=False):
+                    if x.name == "img": img_ok(x)
+                    elif x.name == "figcaption": warn.add("<figcaption> has no block in the editor yet: the import makes a paragraph below the image (spec change 63 c)")
+                    else: err(f"<{x.name}> in a <figure> – only <img>")
+                continue
+            if n == "iframe":
+                attrs_only(ch, IFRAME_ATTRS)
+                if not EMBED_SRC_RE.fullmatch(ch.get("src", "")): err(f"<iframe src=\"{ch.get('src', '')[:60]}\"> – only YouTube (youtube.com/embed), Vimeo (player.vimeo.com) or Google Maps (google.com/maps/embed); other code: data-sm-embed=\"custom\"")
+                continue
+            if n == "hr": attrs_only(ch, set()); continue
+            if n == "div":
+                if ch.get("class") == ["c-btn-group"] and len(ch.attrs) == 1:
+                    kids = ch.find_all(True, recursive=False)
+                    if any(not (k.name == "a" and "c-btn" in (k.get("class") or [])) for k in kids): err("a <div class=\"c-btn-group\"> holds only <a class=\"c-btn\" data-button-type=\"…\">")
+                    if not 1 <= len(kids) <= 4: err(f"a row of buttons has {len(kids)} buttons – 1 to 4")
+                    walk(ch, "btngroup"); continue
+                if ch.has_attr("data-sm-columns"):
+                    attrs_only(ch, {"data-sm-columns"})
+                    if ctx == "column": err("columns inside columns – not possible in the editor"); continue
+                    w_ = ch["data-sm-columns"]; cols_ = ch.find_all(True, recursive=False)
+                    if w_ not in COLUMN_WIDTHS: err(f"data-sm-columns=\"{w_}\" – one of {', '.join(COLUMN_WIDTHS)}")
+                    elif len(w_.split("-")) != len(cols_): err(f"data-sm-columns=\"{w_}\" has {len(w_.split('-'))} columns but {len(cols_)} children")
+                    for col_ in cols_:
+                        if col_.name != "div" or col_.attrs: err("a column is a <div> without attributes"); continue
+                        walk(col_, "column")
+                    continue
+                err(f"<div{' class=' + chr(34) + ' '.join(ch.get('class') or []) + chr(34) if ch.get('class') else ''}> – own divs, classes and styles are not allowed in rich text (only c-btn-group, data-sm-columns or data-sm-embed)"); continue
+    walk(soup, "root")
+    for m in bad: F.append(f"{where}: {m} (editor {preset}; spec change 63)")
+    for m in sorted(warn): W.append(f"{where}: {m}")
+
+def editor_item_refs(F):
+    """item:<collection>/<key> links in rich text point to an existing item of a collection with detail pages (spec change 63 d)."""
+    seen = set()
+    for where, col, key in EDCTX["item_refs"]:
+        if (where, col, key) in seen: continue
+        seen.add((where, col, key))
+        c = EDCTX.get("cols", {}).get(col)
+        if c is None: F.append(f"{where}: link item:{col}/{key} – no collection '{col}' in sm-package.json → collections[]"); continue
+        if c.get("detail_pages") is False: F.append(f"{where}: link item:{col}/{key} – collection {col} has no detail pages"); continue
+        if key not in {it.get("key") for _, it in ITEM_VALUES.get(col, [])}: F.append(f"{where}: link item:{col}/{key} – no item '{key}' in collections/{col}.jsonl")
+
+def editor_checks(pkg, comps, F, W, ok):
+    """Every rich text value of a component (defaults, placements, also in repeater rows) against the editor of its field."""
+    def fn(where, d, v, in_row):
+        if d.get("type") == "richtext":
+            for x in (v.values() if isinstance(v, dict) else [v]): editor_html_check(where, x, d.get("editor") or "inline", F, W)
+    for cid, c in comps.items():
+        _walk_vals(c.get("fields", []), {d.get("name"): d.get("default") for d in c.get("fields", []) if isinstance(d, dict)}, fn, f"component {cid}")
+    for pj_ in page_jsons(pkg):
+        try: page = json.load(open(pj_, encoding="utf-8"))
+        except Exception: continue
+        for pl in page.get("components", []):
+            c = comps.get(pl.get("component", "").split("/")[-1])
+            if c: _walk_vals(c.get("fields", []), pl.get("fields") or {}, fn, f"{os.path.relpath(pj_, os.path.join(pkg, 'pages'))}: {c['id']}")
+    editor_item_refs(F)
+    if EDCTX["n"]: ok.append(f"rich text (spec change 63): {EDCTX['n']} value(s) checked against their editor (" + ", ".join(f"{k} {v}" for k, v in sorted(EDCTX["presets"].items())) + ")")
+
 # ---- detail templates and lists of a collection (spec change 57) ----------------------------------------------
 ITEM_BUILTIN = {"title": "text", "seo_title": "text", "seo_description": "text", "date_from": "itemdate", "date_to": "itemdate", "link": "itemlink"}
 ITEM_ACCEPT = {"text": {"text", "longtext", "number", "options", "date", "itemdate"},
@@ -1659,10 +1949,12 @@ ITEM_ACCEPT = {"text": {"text", "longtext", "number", "options", "date", "itemda
                "option": {"options", "text"}, "color": {"options", "text"}}   # Q65 c: the item's value goes straight into the class/attribute
 CLASS_VALUE_RE = re.compile(r"[a-z0-9-]+")
 ITEM_VALUES = {}   # collection slug -> [(line number, item)], filled by detail_checks
+ITEM_PAGES = {}    # pages/… file -> [(collection, item key, file:line)] of items with an own detail page (spec change 62), filled by collection_checks
 LIST_KEYS = {"categories", "match", "filters", "order", "direction", "limit", "navigation", "random", "items", "load_more_text"}
 NAV_VALUES = ("none", "pagination", "load_more", "scroll")
 FILTER_TYPES = ("buttons", "buttons_multi", "select")
 TPL_KEYS = {"key", "label", "file"}
+DETAIL_KEYS = {"templates", "own_components_only"}
 LINK_OK_RE = re.compile(r"(page:[a-z0-9-]+(#[^\s\"]*)?|media:\S+|item:link|https?://\S+|mailto:\S+|tel:\S+)")
 
 def _cat_keys(cats):
@@ -1778,14 +2070,22 @@ def detail_checks(pkg, sm, comps, all_html, F, W, ok):
     page_files = {p.get("file") for p in sm.get("pages", []) if p.get("file")}
     tpl_files = {}   # rel file -> collection slug
     n_tpl = 0
+    own_of = {}   # collection -> item keys with an own detail page (spec change 62)
+    for f_, its_ in ITEM_PAGES.items():
+        for s_, k_, _ in its_: own_of.setdefault(s_, set()).add(k_)
     for s, c in cols.items():
         w = f"collection {s}"; d = c.get("detail")
+        rest = len(item_keys.get(s, ())) - len(own_of.get(s, ()))   # items that need the template
         if d is None:
-            if c.get("detail_pages", True): W.append(f"{w}: detail_pages without detail.templates – the items get no detail page yet (the redirects of old_url go to the collection page; spec change 57)")
+            if c.get("detail_pages", True) and rest > 0: W.append(f"{w}: detail_pages without detail.templates – {rest} item(s) without an own page get no detail page yet (the redirects of old_url go to the collection page; spec change 57)")
             continue
         if c.get("detail_pages") is False: F.append(f"{w}: detail without detail_pages"); continue
-        if not isinstance(d, dict) or set(d) - {"templates"}: F.append(f"{w}: detail must be {{\"templates\": [...]}}"); continue
+        if not isinstance(d, dict) or set(d) - DETAIL_KEYS: F.append(f"{w}: detail must be {{\"templates\": [...], \"own_components_only\"?: true}}"); continue
+        if "own_components_only" in d and not isinstance(d["own_components_only"], bool): F.append(f"{w}: detail.own_components_only must be true/false")
         ts = d.get("templates")
+        if ts is None:
+            if rest > 0: W.append(f"{w}: no detail.templates – {rest} item(s) without an own page (detail.file) get no detail page (spec change 62)")
+            continue
         if not isinstance(ts, list) or not ts: F.append(f"{w}: detail.templates must be a list with one template"); continue
         if len(ts) > 1: F.append(f"{w}: only one detail template per collection for now (spec change 57; more templates later)")
         for i, t in enumerate(ts):
@@ -1807,9 +2107,37 @@ def detail_checks(pkg, sm, comps, all_html, F, W, ok):
             if pj.get("template") != want: F.append(f"{f}: \"template\": \"{want}\" is missing (it is the detail template of collection {s})")
             if "page" in pj: F.append(f"{f}: a detail template has \"template\", not \"page\"")
             if "meta" in pj: W.append(f"{f}: meta in a detail template is ignored – the SEO of a detail page comes from seo of the item")
-    for pj_ in glob.glob(os.path.join(pkg, "pages", "*.json")):
-        rel = "pages/" + os.path.basename(pj_)
+    # own (freeflow) detail pages of items (spec change 62, Q69)
+    item_files = {}   # rel file -> collection slug
+    for f, its_ in sorted(ITEM_PAGES.items()):
+        s, k, wl = its_[0]
+        if len(its_) > 1: F.append(f"{f}: the own page of {len(its_)} items ({', '.join(x[2] for x in its_[:3])}) – one file per item"); continue
+        if f in page_files: F.append(f"{wl}: detail.file {f} is also a page of pages[] – an own detail page is not in pages[] or the menu"); continue
+        if f in tpl_files: F.append(f"{wl}: detail.file {f} is the detail template of collection {tpl_files[f]}"); continue
+        if not os.path.exists(os.path.join(pkg, f)): F.append(f"{wl}: detail.file {f} is missing"); continue
+        item_files[f] = s
+        try: pj = json.load(open(os.path.join(pkg, f), encoding="utf-8"))
+        except Exception: continue
+        want = f"{s}/{k}"
+        if pj.get("item") != want: F.append(f"{f}: \"item\": \"{want}\" is missing (it is the own detail page of item {k} of collection {s}; spec change 62)")
+        for x in ("page", "template"):
+            if x in pj: F.append(f"{f}: an own detail page has \"item\", not \"{x}\"")
+        if "meta" in pj: W.append(f"{f}: meta on an own detail page is ignored – the SEO of a detail page comes from seo of the item")
+        for pl in pj.get("components") or []:
+            cid_ = (pl.get("component") or "").split("/")[-1]
+            if cid_ not in comps: F.append(f"{f}: component {cid_} does not exist")
+            elif comps[cid_].get("type") != "content" or pl.get("type", "content") != "content": F.append(f"{f}: {cid_} – only content components (header and footer come from layout)")
+        if not pj.get("components"): W.append(f"{f}: no components")
+        if not f.startswith(f"pages/{s}/"): W.append(f"{f}: recommended path pages/{s}/{k}.json")
+    if item_files: ok.append(f"own detail pages (spec change 62): {len(item_files)} – " + ", ".join(sorted(item_files)))
+    detail_files = dict(tpl_files); detail_files.update(item_files)   # every detail page (template or own page) -> its collection
+    for pj_ in page_jsons(pkg):
+        rel = os.path.relpath(pj_, pkg).replace(os.sep, "/")
         if rel in page_files or rel in tpl_files: continue
+        if rel in item_files: continue
+        try: pj = json.load(open(pj_, encoding="utf-8"))
+        except Exception: continue
+        if "item" in pj: F.append(f"{rel}: \"item\": \"{pj['item']}\" but no item has it as detail.file in its .jsonl (spec change 62)"); continue
         try: pj = json.load(open(pj_, encoding="utf-8"))
         except Exception: continue
         if "template" in pj: F.append(f"{rel}: \"template\": \"{pj['template']}\" but no collection has it in detail.templates")
@@ -1905,6 +2233,7 @@ def detail_checks(pkg, sm, comps, all_html, F, W, ok):
     # item: values on templates and pages
     lay_ids = set((sm.get("layout") or {}).get("header") or []) | set((sm.get("layout") or {}).get("footer") or [])
     comp_cols, on_page = {}, {}   # component -> collections of the templates it holds item: values for; -> regular pages
+    regular_use, detail_use, own_use = {}, {}, {}   # component -> regular pages; -> collections of its detail pages; collection -> components on own pages
     def top_item_values(c, vals):
         out = []
         for d in c.get("fields", []):
@@ -1915,18 +2244,18 @@ def detail_checks(pkg, sm, comps, all_html, F, W, ok):
     for cid in lay_ids:
         c = comps.get(cid)
         if c and top_item_values(c, {}): F.append(f"component {cid}: item: values in a layout component (header/footer) – only on a detail template")
-    for pj_ in sorted(glob.glob(os.path.join(pkg, "pages", "*.json"))):
-        rel = "pages/" + os.path.basename(pj_)
+    for pj_ in page_jsons(pkg):
+        rel = os.path.relpath(pj_, pkg).replace(os.sep, "/")
         try: page = json.load(open(pj_, encoding="utf-8"))
         except Exception: continue
-        tcol = tpl_files.get(rel)
+        tcol = detail_files.get(rel)
         for pl in page.get("components", []):
             cid = pl.get("component", "").split("/")[-1]; c = comps.get(cid)
             if not c: continue
             vals = pl.get("fields") or {}
             tv = top_item_values(c, vals)
             if tv:
-                if tcol is None: F.append(f"{rel}: {cid} has item: values ({', '.join(v for _, v in tv[:3])}) – a component with values from the item belongs to a detail template, not to a regular page (spec change 57)")
+                if tcol is None: F.append(f"{rel}: {cid} has item: values ({', '.join(v for _, v in tv[:3])}) – a component with values from the item belongs to the detail pages of a collection (template or own page), not to a regular page (spec changes 57, 62)")
                 else:
                     comp_cols.setdefault(cid, set()).add(tcol)
                     for d, v in tv:
@@ -1934,6 +2263,9 @@ def detail_checks(pkg, sm, comps, all_html, F, W, ok):
                         dv = d.get("default")
                         if dv not in (None, v) and not (isinstance(dv, str) and dv == v): F.append(f"component {cid}: {d.get('name')}: default ≠ {v} – the source belongs to the field of the component (all placements)")
             elif tcol is None: on_page.setdefault(cid, []).append(rel)
+            if tcol is None: regular_use.setdefault(cid, set()).add(rel)
+            else: detail_use.setdefault(cid, set()).add(tcol)
+            if rel in item_files: own_use.setdefault(tcol, set()).add(cid)
             def fn(where, d, v, in_row):
                 if isinstance(v, str) and v.startswith("item:") and in_row: F.append(f"{rel}: {where[len(cid) + 1:] if where.startswith(cid) else where}: {v} in a repeater row – a value from the item only on a field of the component itself or in the row of a list (Q65 a)")
             _walk_vals(c.get("fields", []), vals, fn, cid)
@@ -1969,10 +2301,19 @@ def detail_checks(pkg, sm, comps, all_html, F, W, ok):
                     js_ = open(jsp, encoding="utf-8").read()
                     if "sm-list:change" not in js_ and "MutationObserver" not in js_: W.append(f"component {cid}: list '{n}' loads new items on the website (load more, scroll or filters) – component JS that works on the items follows them with the event sm-list:change on the list or a MutationObserver (spec change 58 d)")
     for cid, cs in comp_cols.items():
-        if len(cs) > 1: F.append(f"component {cid}: item: values on the detail templates of {len(cs)} collections ({', '.join(sorted(cs))}) – one component per collection")
-        if cid in on_page: F.append(f"component {cid}: holds item: values on a detail template and also stands on {', '.join(on_page[cid][:2])} – make an own component for the template (spec change 57)")
+        if len(cs) > 1: F.append(f"component {cid}: item: values on the detail pages of {len(cs)} collections ({', '.join(sorted(cs))}) – one component per collection")
+        if cid in on_page: F.append(f"component {cid}: holds item: values on a detail page and also stands on {', '.join(on_page[cid][:2])} – make an own component for the detail pages (spec change 57)")
     for cid, c in comps.items():
-        if cid not in comp_cols and cid not in lay_ids and top_item_values(c, {}): F.append(f"component {cid}: item: values in component.json but it is on no detail template")
+        if cid not in comp_cols and cid not in lay_ids and top_item_values(c, {}): F.append(f"component {cid}: item: values in component.json but it is on no detail page")
+    # components of the detail pages (spec change 62 d): only on detail pages of one collection = linked to that collection
+    linked = {cid: next(iter(cs)) for cid, cs in detail_use.items() if len(cs) == 1 and cid not in regular_use and cid not in lay_ids}
+    for s, c in cols.items():
+        if linked and any(v == s for v in linked.values()): ok.append(f"collection {s}: components of the detail pages (the import links them to the collection): " + ", ".join(sorted(k for k, v in linked.items() if v == s)))
+        if isinstance(c.get("detail"), dict) and c["detail"].get("own_components_only") is True:
+            for cid in sorted(own_use.get(s, ())):
+                if linked.get(cid) != s:
+                    where_ = sorted(regular_use.get(cid, ()))[:2] or sorted(detail_use.get(cid, set()) - {s})[:2]
+                    F.append(f"collection {s}: detail.own_components_only but the own detail pages use {cid}, which also stands on {', '.join(where_)} – with own_components_only an own page uses only components of the detail pages of the collection (spec change 62 d)")
     # link values (spec change 57 g)
     anchors = set(re.findall(r'data-sm-anchor="([^"]+)"', all_html))
     def link_ok(v):
@@ -1986,12 +2327,14 @@ def detail_checks(pkg, sm, comps, all_html, F, W, ok):
                 if not link_ok(x): bad.append(f"{where} = {x}")
     for cid, c in comps.items():
         _walk_vals(c.get("fields", []), {d.get("name"): d.get("default") for d in c.get("fields", []) if isinstance(d, dict)}, lf, f"component {cid}")
-    for pj_ in glob.glob(os.path.join(pkg, "pages", "*.json")):
+    for pj_ in page_jsons(pkg):
         try: page = json.load(open(pj_, encoding="utf-8"))
         except Exception: continue
         for pl in page.get("components", []):
             c = comps.get(pl.get("component", "").split("/")[-1])
-            if c: _walk_vals(c.get("fields", []), pl.get("fields") or {}, lf, f"{os.path.basename(pj_)}: {c['id']}")
+            if c: _walk_vals(c.get("fields", []), pl.get("fields") or {}, lf, f"{os.path.relpath(pj_, os.path.join(pkg, 'pages'))}: {c['id']}")
+    for b in sorted(x for x in set(bad) if re.search(r" = item:[a-z0-9-]+/", x)): F.append(f"{b}: a link to one item (item:<collection>/<key>) exists only in rich text for now – in a link field use page:<collection page> (spec change 63 d)")
+    bad = [x for x in bad if not re.search(r" = item:[a-z0-9-]+/", x)]
     for b in sorted(set(bad)): F.append(f"{b}: not a valid link – page:<slug>, media:<id>, item:link, a full URL, mailto:, tel: or #<anchor> of a data-sm-anchor; a placeholder such as #facebook is refused by the platform (\"url must be a full url\"): fill in the real URL or leave the field/block out")
     if n_tpl or n_lists: ok.append(f"collections in components (spec change 57): {n_tpl} detail template(s), {n_lists} list(s)")
     if controls: ok.append(f"load more and filters on the website (spec change 58): {sum('button' in v for v in controls.values())} load-more button(s), {sum('filterbar' in v for v in controls.values())} filter bar(s)")
@@ -2157,6 +2500,8 @@ def main(pkg):
             for code, s in ps.items():
                 if code not in codes or code == primary: F.append(f"page {p.get('slug')}: slugs.{code} is not another language of languages")
                 elif not (isinstance(s, str) and re.fullmatch(r"[a-z0-9-]+", s)): F.append(f"page {p.get('slug')}: slugs.{code} (a-z0-9-, without the main item)")
+    EDCTX.update(media=media, pages=set(slugs), cols={c.get("slug"): c for c in sm.get("collections") or [] if isinstance(c, dict)},
+                 buttons={b.get("type") for b in st.get("buttons") or [] if isinstance(b, dict)})
     collection_checks(pkg, sm, media, albums, slugs, codes, primary, F, W, ok)
     anchors = []
     in_menu = {}  # page slug -> where (every page only once in the whole menu)
@@ -2282,6 +2627,7 @@ def main(pkg):
         cp_ = os.path.join(pkg, "components", cid_, "component.css"); hp_ = os.path.join(pkg, "components", cid_, "component.html")
         if os.path.exists(cp_): hover_checks(f"component {cid_}", open(cp_, encoding="utf-8").read(), open(hp_, encoding="utf-8").read() if os.path.exists(hp_) else "", W)
     theme_checks(pkg, comps, tokens_root, W)
+    page_background_checks(pkg, st, tokens_root, F, W, ok)
     platform_checks(pkg, sm, st, comps, tokens_root, F, W, ok)
     bjp = os.path.join(pkg, st.get("base_js") or "base.js")
     if os.path.exists(bjp):
@@ -2308,7 +2654,7 @@ def main(pkg):
                 W.append(f"component {cid}: the data-sm-logo image ({src}) is not the url/file of site.logo {site['logo']}")
     for a in anchors:
         if f'data-sm-anchor="{a}"' not in all_html: W.append(f"menu anchor '{a}': no component root with data-sm-anchor=\"{a}\"")
-    tc_texts = all_html + "".join(open(p, encoding="utf-8").read() for p in glob.glob(os.path.join(pkg, "pages", "*.json")))
+    tc_texts = all_html + "".join(open(p, encoding="utf-8").read() for p in page_jsons(pkg))
     for t in sorted(set(re.findall(r'data-sm-text-color=\\?["\']([^"\'\\]+)', tc_texts))):
         if t not in tokens: F.append(f"data-sm-text-color=\"{t}\": not a token in stylesheet.json → colors[]")
         elif not tokens[t].get("editor"): F.append(f"data-sm-text-color=\"{t}\": the colour has no 'editor' role (the client cannot pick it in the text editor)")
@@ -2335,8 +2681,8 @@ def main(pkg):
         if c_.get("type") in ("header", "footer") and cid_ not in seen_l: F.append(f"component {cid_}: type {c_['type']} but not in sm-package.json → layout.{c_['type']}")
     if seen_l: ok.append("layout: header " + " + ".join(lay.get("header") or []) + " · footer " + " + ".join(lay.get("footer") or []))
     nv = 0
-    for pj in glob.glob(os.path.join(pkg, "pages", "*.json")):
-        page = json.load(open(pj, encoding="utf-8")); n = os.path.basename(pj)
+    for pj in page_jsons(pkg):
+        page = json.load(open(pj, encoding="utf-8")); n = os.path.relpath(pj, os.path.join(pkg, "pages")).replace(os.sep, "/")
         if not page.get("components"): W.append(f"{n}: no components")
         for pl in page.get("components", []):
             cid = pl["component"].split("/")[-1]; c = comps.get(cid)
@@ -2359,7 +2705,7 @@ def main(pkg):
                     if not isinstance(v, dict): F.append(f"{n}: {cid}.{k} (form) must be an object that overrides {', '.join(sorted(FORM_OVERRIDE))}")
                     else: form_value_checks(f"{n}: {cid}.{k}", v, codes, F, W, override=True)
                 elif d["type"] == "image" and not str(v).startswith("media:"): F.append(f"{n}: {cid}.{k} must be a media: reference")
-    for pj in glob.glob(os.path.join(pkg, "pages", "*.json")):
+    for pj in page_jsons(pkg):
         page = json.load(open(pj, encoding="utf-8")); nh1 = 0
         for pl in page.get("components", []):
             cid = pl["component"].split("/")[-1]; hp = os.path.join(pkg, "components", cid, "component.html")
@@ -2367,8 +2713,9 @@ def main(pkg):
         if nh1 > 1: W.append(f"{os.path.basename(pj)}: {nh1} h1 on the page (heading levels included) – one h1 per page")
     ok.append(f"{nv} field values in placements checked")
     detail_checks(pkg, sm, comps, all_html, F, W, ok)
+    editor_checks(pkg, comps, F, W, ok)
     pref = set()
-    for p_ in glob.glob(os.path.join(pkg, "pages", "*.json")) + glob.glob(os.path.join(pkg, "components", "*", "component.json")):
+    for p_ in page_jsons(pkg) + glob.glob(os.path.join(pkg, "components", "*", "component.json")):
         txt_ = open(p_, encoding="utf-8").read()
         pref |= set(re.findall(r'"page:([a-z0-9-]+)(?:#[^"\\]*)?\\?"', txt_))
         anc = sorted(set(re.findall(r'page:[a-z0-9-]+#[^"\\\s]+', txt_)))

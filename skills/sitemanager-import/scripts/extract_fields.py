@@ -35,7 +35,15 @@ An option or colour field may take its value from an options or text field of th
 data-sm-field with data-sm-options / data-sm-color, or data-sm-option-source="item:<key>" next to data-sm-option.
 <ul data-sm-list="<name>" data-sm-collection="<slug>"> with exactly one row template data-sm-item becomes a field
 {"name", "type": "list", "collection", "fields": [row fields with default item:<key> or a fixed value], "default": settings};
-the settings (categories, filters, order, limit …) are kept from component.json and from every placement (a placement keeps its own object)."""
+the settings (categories, filters, order, limit …) are kept from component.json and from every placement (a placement keeps its own object).
+Own detail pages of an item (spec change 62): pages/<collection>/<key>.json (any JSON under pages/, also in subfolders) is read like a page;
+on such a page ("item" in the file) a placement KEEPS its own values for the top-level fields (the content of that item, e.g. text and quote
+components shared by every own page of the collection); missing fields get the default from the HTML.
+Rich text with the block editor (spec change 63): a richtext value with images (<img src> → media:<id>), a row of images
+(<figure data-sm-images>), an embed (<iframe>), a row of buttons (<div class="c-btn-group">), a divider (<hr>), columns (data-sm-columns)
+or a custom embed (data-sm-embed) gets "editor": "full" (also over a lower editor set by hand, with a note). An internal link to an item's
+detail page (/<collection page>/<item slug>) becomes item:<collection>/<key> in rich text; in a link field it becomes page:<collection page>
+(a link field cannot point to one item yet)."""
 import json, os, sys, re, unicodedata
 from bs4 import BeautifulSoup, Tag
 
@@ -53,6 +61,8 @@ FORM_SETTINGS = (("recipient", "data-sm-recipient"), ("subject", "data-sm-subjec
                  ("error", "data-sm-error"), ("redirect", "data-sm-redirect"), ("copy_to_visitor", "data-sm-copy-to-visitor"))
 NO_FIELD_INPUT = {"hidden", "submit", "button", "reset", "image"}
 PAGES = {}   # internal path -> page slug
+ITEMS = {}   # internal path of an item's detail page -> (collection, key, collection page slug) (spec change 63 d)
+FULL_RE = re.compile(r"<(img|figure|iframe|hr)\b|class=\\?\"c-btn-group|data-sm-columns|data-sm-embed")   # blocks that need editor full
 
 def slugify(t):
     t = unicodedata.normalize("NFKD", str(t)).encode("ascii", "ignore").decode().lower()
@@ -72,10 +82,31 @@ def page_paths(sm):
             if c.get("page"): out[f"/{parent}/{c['page']}"] = c["page"]
     return out
 
-def to_page(v, warn, where):
+def item_paths(sm, pkg):
+    """/<collection page path>/<item slug> → (collection, key, collection page) for every item of a collection with detail pages."""
+    out = {}
+    for c in sm.get("collections") or []:
+        if c.get("detail_pages") is False: continue
+        bases = [p for p, sl in PAGES.items() if sl == c.get("page") and p != "/"]
+        f = os.path.join(pkg, "collections", f"{c.get('slug')}.jsonl")
+        if not bases or not os.path.exists(f): continue
+        for line in open(f, encoding="utf-8"):
+            try: it = json.loads(line)
+            except Exception: continue
+            sl = it.get("slug"); sl = (sl.get(PRIMARY[0]) or next(iter(sl.values()), None)) if isinstance(sl, dict) else sl
+            if sl:
+                for b in bases: out[f"{b}/{sl}"] = (c["slug"], it.get("key"), c["page"])
+    return out
+
+def to_page(v, warn, where, rich=False):
     if not isinstance(v, str) or not v.startswith("/") or v.startswith("//"): return v
     path, _, frag = v.partition("#"); path = path.rstrip("/") or "/"
     if path in PAGES: return f"page:{PAGES[path]}" + (f"#{frag}" if frag else "")
+    if path in ITEMS:   # spec change 63 d: a link to one item – only in rich text for now
+        col, key, cpage = ITEMS[path]
+        if rich: return f"item:{col}/{key}"
+        warn.append(f"{where}: {v} is the detail page of item {col}/{key} – a link field cannot point to one item yet: page:{cpage}")
+        return f"page:{cpage}"
     warn.append(f"{where}: internal link {v} is not a page of sm-package.json (left as a path)")
     return v
 
@@ -133,7 +164,8 @@ def field_of(el, idx, err, cid):
         if not ref: err.append(f"{cid}: image without a media item in media.json: {el.get('src')}")
         return "image", ref, {}
     if el.name == "a": return "link", el.get("href", ""), {}
-    blocks = [c for c in el.children if isinstance(c, Tag) and c.name in ("p", "ul", "ol", "h3", "h4", "blockquote")]
+    blocks = [c for c in el.children if isinstance(c, Tag) and (c.name in ("p", "ul", "ol", "h2", "h3", "h4", "h5", "h6", "blockquote", "figure", "hr", "iframe", "table")
+              or (c.name == "img" and not c.has_attr("data-sm-field")) or (c.name == "div" and (c.has_attr("data-sm-columns") or c.has_attr("data-sm-embed") or "c-btn-group" in (c.get("class") or []))))]
     if blocks or el.get("data-sm-type") == "richtext": return "richtext", inner(el), {}
     for t in el.find_all(True):
         if t.name not in INLINE_OK: err.append(f"{cid}: field '{el.get('data-sm-field')}' contains <{t.name}> (text allows inline tags only; use a div for rich text)")
@@ -521,16 +553,27 @@ def link_values(defs, vals, warn, where, idx=None):
             if ref: return ref
         if d["type"] == "link": return to_page(v, warn, w)
         if d["type"] in ("text", "richtext") and isinstance(v, str) and "href=" in v:
-            return HREF_RE.sub(lambda m: 'href="' + to_page(m.group(1), warn, w) + '"', v)
+            v = HREF_RE.sub(lambda m: 'href="' + to_page(m.group(1), warn, w, rich=True) + '"', v)
+        if d["type"] == "richtext" and isinstance(v, str) and "<img" in v and idx:   # spec change 63: an image in rich text is media:<id>
+            def img_src(m):
+                if m.group(1).startswith("media:"): return m.group(0)
+                ref = src_to_media(m.group(1), idx)
+                if not ref: warn.append(f"{w}: image {m.group(1)} in rich text is not in media.json"); return m.group(0)
+                return f'src="{ref}"'
+            v = re.sub(r'src="([^"]+)"', img_src, v)
         return v
     walk_values(defs, vals, fn, where)
 
-def set_editors(defs, vals):
-    """editor of a richtext field (spec change 48): kept when set by hand, otherwise inline, or basic when a value holds a list."""
+def set_editors(defs, vals, warn=None, cid=""):
+    """editor of a richtext field (spec change 48): kept when set by hand, otherwise inline, or basic when a value holds a list;
+    full when a value holds images, embeds, buttons, columns or a divider (spec change 63), also over a lower editor set by hand."""
     seen = {}
     walk_values(defs, vals, lambda d, v, w: (seen.setdefault(id(d), []).append(v), v)[1] if d["type"] == "richtext" else v, "")
     def walk(ds):
         for d in ds:
+            if d["type"] == "richtext" and any(FULL_RE.search(str(x)) for x in seen.get(id(d), [])) and d.get("editor") != "full":
+                if d.get("editor") and warn is not None: warn.append(f"{cid}: {d['name']}: editor {d['editor']} → full (the value holds images, embeds, buttons, columns or a divider; spec change 63)")
+                d["editor"] = "full"
             if d["type"] == "richtext" and "editor" not in d:
                 d["editor"] = "basic" if any(re.search(r"<(ul|ol)\b", str(x)) for x in seen.get(id(d), [])) else "inline"
             if d["type"] == "repeater":
@@ -576,6 +619,7 @@ def main(pkg):
     sm = json.load(open(os.path.join(pkg, "sm-package.json"), encoding="utf-8"))
     PAGES.clear(); PAGES.update(page_paths(sm))
     PRIMARY[0] = next((l["code"] for l in sm.get("languages", []) if l.get("primary")), None)
+    ITEMS.clear(); ITEMS.update(item_paths(sm, pkg))
     INTEG.update({i["name"]: i.get("code", "") for i in sm.get("integrations", []) if i.get("type") == "embed"})
     for cid in sorted(os.listdir(os.path.join(pkg, "components"))):
         cdir = os.path.join(pkg, "components", cid); cj = os.path.join(cdir, "component.json")
@@ -596,15 +640,18 @@ def main(pkg):
             for f in d["fields"]: f["default"] = rowv[f["name"]]
             od = olds.get(d["name"]) or {}
             if isinstance(od.get("default"), dict): vals[d["name"]] = od["default"]   # the settings (spec change 57)
-        set_editors(defs, vals)
+        set_editors(defs, vals, warn, cid)
         set_albums(defs, comp.get("albums", {}))
         for d in defs: d["default"] = vals[d["name"]]
         forms = component_forms(html_, comp.get("fields", []), err, warn, cid)
         comp["fields"] = defs + forms
         json.dump(comp, open(cj, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
         per[cid] = (comp, vals)
-    for f in sorted(os.listdir(os.path.join(pkg, "pages"))):
+    pfiles = sorted(os.path.relpath(os.path.join(r, x), os.path.join(pkg, "pages")).replace(os.sep, "/")
+                    for r, _, fs in os.walk(os.path.join(pkg, "pages")) for x in fs if x.endswith(".json"))
+    for f in pfiles:   # also pages/<collection>/<key>.json (own detail page of an item, spec change 62)
         pj = os.path.join(pkg, "pages", f); page = json.load(open(pj, encoding="utf-8"))
+        own = "item" in page
         for pl in page["components"]:
             cid = pl["component"].split("/")[-1]
             if cid not in per: err.append(f"{f}: component {cid} does not exist"); continue
@@ -614,6 +661,12 @@ def main(pkg):
             pl["fields"] = dict(per[cid][1])
             for n in forms:
                 if isinstance(old.get(n), dict): pl["fields"][n] = old[n]   # the page's own override (form: recipient, subject …; list: settings)
+            if own:   # an own detail page: the placement keeps the content of this item (spec change 62)
+                defs_ = per[cid][0]["fields"]; names = {d["name"] for d in defs_}
+                mine = {k: v for k, v in old.items() if k in names and k not in forms}
+                for k in set(old) - names: warn.append(f"{f}: {cid}.{k} is not a field of the component (dropped)")
+                link_values(defs_, mine, warn, f"{f}: {cid}", idx)
+                pl["fields"].update(mine)
         json.dump(page, open(pj, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
     for c, (comp, _) in per.items():
         print(f"{c:10s} {len(comp['fields']):2d} fields: " + ", ".join(summary(d) for d in comp["fields"]))

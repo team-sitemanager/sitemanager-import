@@ -61,6 +61,14 @@ def main(pkg):
     uses = [f"{f['use']} = {f['family']}" for f in st["fonts"] if f.get("use")]
     if uses: w("- [ ] font roles: " + ", ".join(uses))
     w("- [ ] fonts: " + ", ".join(f"{f['family']} {f.get('weights', '')}" for f in st["fonts"]) + (f" ({st['fonts_source'].get('type', 'source')})" if isinstance(st.get("fonts_source"), dict) else ""))
+    pb = st.get("page_background")
+    if isinstance(pb, dict) and pb.get("color"):
+        img = pb.get("image")
+        filep = isinstance(img, str) and ("media:" in img or any(not u.lower().startswith("data:") for u in re.findall(r"url\(\s*[\"']?([^\"')]+)", img)))
+        w(f"- [ ] page background (spec change 61): `--color_body-bg` = {pb['color']} in the Color Palette; CMS view, published site and cookie banner in that colour"
+          + ("; the pattern file is NOT imported (message in Checks)" if filep else ("; pattern on `body` in Tokens & Setup (" + ", ".join(f"{k} {pb[k]}" for k in ("repeat", "size", "position", "attachment") if pb.get(k)) + ")" if img else "")))
+    else:
+        w("- [ ] no `page_background`: the page keeps the platform colour (usually white) – compare with the preview")
     ct = st.get("container")
     if isinstance(ct, dict) and ct.get("width") and ct.get("gutter"):
         w(f"- [ ] container (spec change 54): `--container-width` = {ct['width']} + 2 × {ct['gutter']}, `--container-gutter` = {ct['gutter']}"
@@ -134,13 +142,27 @@ def main(pkg):
                     src = [f"{k} ← {v}" for k, v in vals.items() if isinstance(v, str) and v.startswith("item:")]
                     lst = [f"list `{d['name']}` ({json.dumps(vals.get(d['name'], d.get('default')) or {}, ensure_ascii=False)}; without the current item)" for d in cc.get("fields", []) if d.get("type") == "list"]
                     w(f"    - [ ] {cc.get('name')} (`{cc['id']}`): " + ("; ".join(x for x in ["values from the item: " + ", ".join(src) if src else "", ", ".join(lst)] if x) or "fixed content only (the same for every item)"))
+            owns = [i for i in items if isinstance(i.get("detail"), dict) and i["detail"].get("file")]
+            for i in owns:   # spec change 62
+                w(f"  - [ ] **own detail page** of item **{tx(i.get('title'))}** (`{c['slug']}/{i.get('key')}`, `{i['detail']['file']}`; spec change 62): a detail page (page_type 1) with only this item, built like a page; `/{c.get('page')}/{tx(i.get('slug'))}` shows it with the SEO of the item" + (f"; redirect from {i['old_url']}" if i.get("old_url") else ""))
+                try: op = J(i["detail"]["file"])
+                except Exception: op = {"components": []}
+                for pl in op.get("components", []):
+                    cc = json.load(open(os.path.join(pkg, pl["component"], "component.json"), encoding="utf-8"))
+                    vals = pl.get("fields") or {}
+                    src = [f"{k} ← {v}" for k, v in vals.items() if isinstance(v, str) and v.startswith("item:")]
+                    w(f"    - [ ] {cc.get('name')} (`{cc['id']}`): " + ("values from the item: " + ", ".join(src) + "; " if src else "") + "own content of this page")
+            if owns and (c.get("detail") or {}).get("templates"): w(f"  - [ ] the other {len(items) - len(owns)} items use the template; the collection mixes the template and own pages")
+            if owns: w("  - [ ] the components that stand only on detail pages of this collection are linked to it (the editor sees them on the detail pages, not on regular pages)" + ("; **own_components_only**: on an own page the editor can add only those components" if (c.get("detail") or {}).get("own_components_only") else "; on an own page the editor can also add the regular components"))
+            fulls = [f for f in c.get("fields", []) if f.get("type") == "richtext"]
+            if fulls: w("  - [ ] rich text fields of the collection with their editor (spec change 63): " + ", ".join(f"{f.get('label')} (`{f['key']}`, {f.get('editor', 'default = project settings')})" for f in fulls) + ("; editor full: images from the media library, rows of images, embeds, button rows, dividers and columns are Editor.js blocks the client can edit; item:<collection>/<key> links open the detail page of that item" if any(f.get("editor") == "full" for f in fulls) else ""))
     lists = []
-    for pf in sorted(__import__("glob").glob(os.path.join(pkg, "pages", "*.json"))):
+    for pf in sorted(__import__("glob").glob(os.path.join(pkg, "pages", "**", "*.json"), recursive=True)):
         pj = json.load(open(pf, encoding="utf-8"))
         for pl in pj.get("components", []):
             cc = json.load(open(os.path.join(pkg, pl["component"], "component.json"), encoding="utf-8"))
             for d in cc.get("fields", []):
-                if d.get("type") == "list": lists.append((os.path.basename(pf), cc, d, (pl.get("fields") or {}).get(d["name"], d.get("default")) or {}))
+                if d.get("type") == "list": lists.append((os.path.relpath(pf, os.path.join(pkg, "pages")), cc, d, (pl.get("fields") or {}).get(d["name"], d.get("default")) or {}))
     if lists:
         w("\n### Lists of a collection (renderlist, spec change 57)")
         for pf, cc, d, st_ in lists:
