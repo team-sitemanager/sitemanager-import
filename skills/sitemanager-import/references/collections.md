@@ -1,4 +1,4 @@
-# Collections (spec changes 56, 57, 58 and 60)
+# Collections (spec changes 56, 57, 58, 60, 62 and 63)
 
 A **collection** is a list of similar items the client manages in the CMS: services, projects, cars, team members, FAQ. Use one when the site has several pages or blocks with the same structure (the old site had a page per service with a heading, text and a photo) or when the client will add items over time. A one-off text page stays a page.
 
@@ -10,6 +10,8 @@ The project needs the **Collections module** (dynamic content) of the platform: 
 - [Values per field type](#values-per-field-type)
 - [Pages, menu, links and redirects](#pages-menu-links-and-redirects)
 - [Detail template](#detail-template-spec-change-57)
+- [Own detail pages](#own-detail-pages-spec-change-62)
+- [Articles: rich text with the block editor](#articles-rich-text-with-the-block-editor-spec-change-63)
 - [Lists of a collection](#lists-of-a-collection-spec-change-57)
 - [Checks](#checks)
 
@@ -84,7 +86,7 @@ Text from the old site: take it word for word, only clean it up (split paragraph
 
 - The collection page is a page in `pages[]` with `"type": "collection"`, `"collection": "<slug>"` (`built` with its components, among them the list of the collection – or `placeholder`): the overview with the list, and the slug page of the detail pages (`/<page>/<item-slug>`). Exactly one per collection.
 - Pages that become items are **removed** from `pages[]` and from the menu; their `meta` becomes the item's `seo`, their `old_url` the item's `old_url`.
-- **Links to an item:** inside a list `item:link`; elsewhere (link fields outside a list, rich text, the menu) links to one item are not in the spec yet: they point to the collection page (`page:<collection page>`); describe in `report.md` where they will be needed later.
+- **Links to an item:** inside a list `item:link`; **in rich text** `item:<collection>/<item-key>` (spec change 63 d; in `component.html` write the path `/<collection page>/<item slug>`, `extract_fields.py` converts it; in a `.jsonl` value write `item:` yourself), also between items of the same collection. In a link field (outside a list) and in the menu a link to one item is not in the spec yet: it points to the collection page (`page:<collection page>`; `item:<collection>/<key>` there is an error); describe in `report.md` where they will be needed later.
 - `old_url` of an item: the import redirects to the detail page (with a detail template), otherwise to the collection page.
 
 ## Detail template (spec change 57)
@@ -96,7 +98,7 @@ When every item's detail page has the same structure in the design (the usual ca
   "detail": {"templates": [{"key": "default", "label": "Service", "file": "pages/services-default.json"}]}}]
 ```
 
-- **One template per collection for now** (the first is the default; more templates, and `detail: {"template": "<key>"}` or `detail: {"file": "pages/<x>.json"}` per item, are reserved for later and an error now). `key` a-z0-9_-, `label` English (the name in the CMS). `detail` only with `detail_pages: true`.
+- **One template per collection for now** (the first is the default; more templates and `detail: {"template": "<key>"}` per item are reserved for later and an error now; an **own detail page** per item is `detail: {"file": …}`, spec change 62, below). `key` a-z0-9_-, `label` English (the name in the CMS). `detail` only with `detail_pages: true`.
 - The file `pages/<collection>-<key>.json` is a page JSON that is **not** in `pages[]` or the menu, with `"template": "<collection>/<key>"` instead of `"page"` and **no `meta`** (the SEO of a detail page = the item's `seo`). Header and footer come from `layout` as on every page.
 - `build_preview.py <package> <collection>-<key>` builds `preview/<collection>-<key>.html` with the first published item.
 
@@ -115,6 +117,30 @@ A field of a component on the template shows a field of the item when its value 
 - Only on fields at the **top level** of the component (and in the row of a list) – not in a repeater row or a list of blocks (open question to the platform). So a template component writes the fields it takes from the item as plain fields, not as a content group (`.l-content-container` with `data-sm-item="heading"`).
 - **A component with `item:` values belongs to the template**: not on a regular page, not in the layout, not on the templates of two collections. A component without such values (a call-to-action band, a component with only a list) may stand on regular pages and on the template.
 - Put every field the template shows in the collection (and make the H1 field `required`): the detail page takes everything from the item.
+
+## Own detail pages (spec change 62)
+
+An item can have an **own detail page** instead of the template: a detail page with only that item, built like a regular page with its own components and content. A collection may mix: an item without an own page gets the default template. **Prefer the template** (SiteManager's rule: templates as much as possible; the content lives in fields of the item, e.g. `body` with `editor: "full"`). An own page only when an item really has its own structure (other sections, its own gallery, a case with another order).
+
+```json
+{"key": "bike-frames", "title": "…", "slug": "fietsframe-spuiten", "detail": {"file": "pages/news/bike-frames.json"}, "seo": {"title": "…", "description": "…"}, "fields": {"date": "2026-12-01", "intro": "…", "photo": "media:…"}}
+```
+
+- **The file** `pages/<collection>/<item-key>.json` (recommended path): `"item": "<collection>/<item-key>"` instead of `"page"`/`"template"`, only `components` (content; header and footer come from `layout`), **no `meta`** (SEO = the item's `seo`), not in `pages[]` or the menu; one file per item, and the item points to it.
+- **Values:** `item:<key>` on top-level fields and in list rows, as on a template (e.g. a hero with title, date and photo from the item); every other value is the **content of that placement**. A layout of text, quote, text, image … becomes a **series of components** (`article-text`, `quote`, `article-text`, a gallery), so the design's style stays; the same components may stand on every own page of the collection (and twice on one page), each placement with its own content. `extract_fields.py` keeps the own values of a placement on an own page (the HTML of the component holds the example of one placement) and converts paths and image `src` in them.
+- **A component with `item:` values belongs to one collection** (its template and own pages), never on a regular page or in `layout`. A component that shows a field of the item on the template (`article-body` with `item:body`) cannot hold its own text on an own page (the source belongs to the field of the component): use another component there (`article-text`).
+- **Components of the detail pages:** a component that stands only on detail pages of one collection is linked to that collection by the import (the editor sees it there, not on regular pages). On an own page the editor may also use the regular components; `collections[].detail.own_components_only: true` limits an own page to the components of the detail pages – then the package itself puts no regular component on an own page either (`check_package.py`).
+- **Redirects:** `old_url` → the detail URL (`/<collection page>/<item slug>`), as with a template.
+- **Preview:** `build_preview.py <package> <collection>-<item-key>` → `preview/<collection>-<item-key>.html`; `item:link` of such an item points to it; the preview of the template uses the first item without an own page.
+
+## Articles: rich text with the block editor (spec change 63)
+
+Blog, news, cases: the article lives in **one rich text field with the full block editor** (`editor: "full"`), so the client's content creator builds an article as in a document writer (text and headings, lists, images, embeds, buttons, columns, dividers). The import turns the HTML into Editor.js blocks (projects v0.5 or version 1 with Editor.js).
+
+- **With a template:** a field of the item, `{"key": "body", "label": "Body", "type": "richtext", "editor": "full"}`; the items carry the HTML in `fields.body`; the template shows it with a component with one rich text field `data-sm-source="item:body"` (e.g. `article-body`; `extract_fields.py` gives it `editor: "full"` from the example in the HTML – keep it the same as the field of the item).
+- **On an own page:** components with `editor: "full"` (`article-text`) and between them own components (`quote`, a gallery).
+- **Allowed HTML** (`fields-and-markers.md#rich-text-with-the-block-editor`): `p`, `h2`–`h6`, lists, inline formatting; image `<img src="media:<id>" alt="…">` (an image of `media.json`); a row of 2–4 images `<figure data-sm-images>`; an embed `<iframe>` of YouTube (`youtube.com/embed`), Vimeo or Google Maps; a row of 1–4 buttons `<div class="c-btn-group"><a class="c-btn" data-button-type="…" href="…">`; `<hr>`; columns `<div data-sm-columns="1-1"><div>…</div><div>…</div></div>` (no columns in columns). `blockquote`, `figcaption` and `table` have no block yet (a quote becomes paragraphs, a caption a paragraph, a table HTML the client cannot edit): avoid them in a field of an item. No own `div`s, classes or `style`.
+- **Style** the article with its field (`.article h2`, `.article img`, `.article a:not(.c-btn)`), never the buttons (`.c-btn` comes from `buttons[]`).
 
 ## Lists of a collection (spec change 57)
 
@@ -161,4 +187,4 @@ A visitor can load more items and filter the list. The package only **marks** th
 
 ## Checks
 
-`check_package.py` checks the structure and every line of every `.jsonl` file (valid JSON, unique key and slug, title, SEO with detail pages, fields/categories/filters/relations exist, values per type, `media:`/`album:`/`page:` exist, related item keys exist in the file of the target collection) and reports errors as `collections/<slug>.jsonl:<line>`. For spec change 57 also: `detail.templates` (one, the file with `"template"`, not in `pages[]`), every `item:` value (key exists, type fits, only on a template or in a list row, not in a repeater row), a component with `item:` values not on a regular page or in the layout, every list (one row template, an existing collection, settings with existing category/filter/item/field keys) and every link value (`page:`, `media:`, `item:link`, a full URL, `mailto:`, `tel:`, `#anchor` of a `data-sm-anchor`; a placeholder such as `#facebook` is an error). For spec change 58: a load-more button or filter bar outside the block of its list or inside the row, without a text field, a group outside a filter bar, without exactly one `data-sm-filter-all`, with an unknown type or a key that is not a category with children, `data-sm-logic` other than `and`/`or`, a fixed selection on some placements only (errors); `load_more` without a button and without `load_more_text`, a button whose placement has no `load_more`, `load_more`/`scroll` on a template, component JS that does not follow new items (warnings). `make_zip.py` allows `.jsonl` only in `collections/`. `expected_result.py` lists the collections and items for the import test.
+`check_package.py` checks the structure and every line of every `.jsonl` file (valid JSON, unique key and slug, title, SEO with detail pages, fields/categories/filters/relations exist, values per type, `media:`/`album:`/`page:` exist, related item keys exist in the file of the target collection) and reports errors as `collections/<slug>.jsonl:<line>`. For spec change 57 also: `detail.templates` (one, the file with `"template"`, not in `pages[]`), every `item:` value (key exists, type fits, only on a template or in a list row, not in a repeater row), a component with `item:` values not on a regular page or in the layout, every list (one row template, an existing collection, settings with existing category/filter/item/field keys) and every link value (`page:`, `media:`, `item:link`, a full URL, `mailto:`, `tel:`, `#anchor` of a `data-sm-anchor`; a placeholder such as `#facebook` is an error). For spec change 58: a load-more button or filter bar outside the block of its list or inside the row, without a text field, a group outside a filter bar, without exactly one `data-sm-filter-all`, with an unknown type or a key that is not a category with children, `data-sm-logic` other than `and`/`or`, a fixed selection on some placements only (errors); `load_more` without a button and without `load_more_text`, a button whose placement has no `load_more`, `load_more`/`scroll` on a template, component JS that does not follow new items (warnings). For spec change 62: `detail.file` (exists, `"item"` matches, not in `pages[]`, not a template, one item per file, no `detail.template`, not with `detail_pages: false`), a file with `"item"` that no item points to, `own_components_only` (errors), `meta` on an own page or another path (warnings). For spec change 63: every rich text value against the preset of its field (component and collection; errors and warnings as in `fields-and-markers.md`), `item:<collection>/<key>` links in rich text (the item exists, the collection has detail pages), `item:<collection>/<key>` in a link field (error). `make_zip.py` allows `.jsonl` only in `collections/`. `expected_result.py` lists the collections and items for the import test.

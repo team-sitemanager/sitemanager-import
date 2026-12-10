@@ -47,7 +47,7 @@ The import turns `component.html` into a SiteManager code component: the **root*
 | `type` (written by extract_fields.py) | Marker | Rules |
 |---|---|---|
 | `text` | `data-sm-field` on an element without block children | **short labels only**: headings, eyebrows, button and link texts, a price, a phone number, an e-mail address, an address line, labels in lists ([Running text is rich text](#running-text-is-rich-text)); inline `<em> <strong> <br> <small> <span> <a>` allowed; in `h1–h6`, `div`, `span`, `li`, `td`… **Not on a `<p>`** (no inline editing in the platform) |
-| `richtext` | `data-sm-field` on a **`<div>`** containing blocks (`p`, `ul`, `ol`, `h3`, `h4`, `blockquote`), or a div with `data-sm-type="richtext"` | **every piece of running text**, also a single paragraph: `<div class="… field-text" data-sm-field="text"><p>…</p></div>`; only on a `div`, never on `p`, `h*`, `span`, `a`, inside an `<a>` or in an attribute; optional `editor` in `component.json` ([Running text is rich text](#running-text-is-rich-text)). A div with only inline content is a `text` field |
+| `richtext` | `data-sm-field` on a **`<div>`** containing blocks (`p`, `ul`, `ol`, `h2`–`h6`, `blockquote`, `figure`, `img`, `iframe`, `hr`, a `c-btn-group`, `data-sm-columns`), or a div with `data-sm-type="richtext"` | **every piece of running text**, also a single paragraph: `<div class="… field-text" data-sm-field="text"><p>…</p></div>`; only on a `div`, never on `p`, `h*`, `span`, `a`, inside an `<a>` or in an attribute; optional `editor` in `component.json` ([Running text is rich text](#running-text-is-rich-text)). A div with only inline content is a `text` field |
 | `image` | `data-sm-field` on `<img>` | `src` must be a `url` or `file` of a media item; value becomes `media:<id>`; album from `component.json → albums` |
 | `link` | `data-sm-field` on `<a>` (the `href`) | the visible text is a separate `text` field inside it (`<name>_text`); internal path, external URL, `tel:`, `mailto:`. In the HTML an internal link is a path (the preview works); `extract_fields.py` writes it as **`page:<slug>`** (or `page:<slug>#<anchor>`) in `default` and the placements. A document: `media:<id>` (type `file`; spec change 55 c): put the pdf/docx/xlsx/pptx in `files/` with a `media.json` item and write the package path as `href` (`../../files/<name>.pdf`, so the preview works); `extract_fields.py` writes `media:<id>`. Never a link to a document on the old site (it goes away; `check_package.py` warns). **A link to a page is always a field**: the import does not rewrite paths in fixed HTML (logo link in the footer: `logo_link`) |
 | `option` | `data-sm-field` + `data-sm-options="a\|b\|c"` on the element whose **class** switches; or `data-sm-option="<name>"` + `data-sm-options` (+ `data-sm-option-attr="data-…"` for an attribute) on any element, also next to its `data-sm-field` ([Content as a list of blocks](#content-as-a-list-of-blocks)); a heading level: `data-sm-tag="h1\|…\|h6"` → `<field>_level` | value = the option present in the class list, the value of the attribute, or the tag On a detail template or in a list row the value may come from the item: `data-sm-option-source="item:<key>"` next to `data-sm-option` (an `options`/`text` field of the collection, values `a-z0-9-`; spec change 60 b) |
@@ -138,7 +138,7 @@ Spec change 48. In the CMS a `text` field is one line without formatting; the cl
   <div class="intro field-text" data-sm-field="text"><p>Onderhoud en herstellingen voor <strong>alle merken</strong>. <a href="/contact">Maak een afspraak</a>.</p></div>
   ```
 
-  The value in `default` and in `pages/<slug>.json` is that HTML (`<p>`, `<strong>`, `<em>`, `<a>`; `<ul>`/`<ol>` only with the editor `basic`).
+  The value in `default` and in `pages/<slug>.json` is that HTML (`<p>`, `<strong>`, `<em>`, `<a>`; `<ul>`/`<ol>` only with the editor `basic` or higher; images, buttons … only with `full`).
 - **Short labels stay `text`**: headings and titles (with `<em>`/`<br>`), eyebrows, button and link texts, a price, a phone number, an e-mail address, an address line, labels in lists (`list_item`, a day and a time, a name in a list).
 - **Text inside an `<a>`** (a card or tile that is one link) stays `text`: rich text can hold links, and a link inside a link is invalid. Make the card a non-link with a button if its description must be rich text.
 - **`editor`** (optional, per `richtext` field in `component.json`): which text editor the client gets.
@@ -148,10 +148,27 @@ Spec change 48. In the CMS a `text` field is one line without formatting; the cl
   | `inline` | paragraphs with bold, italic, underline and links | running text (the default `extract_fields.py` writes) |
   | `basic` | `inline` + lists and alignment | text that has or may get a list (`extract_fields.py` writes it when the value has a list) |
   | `heading` | one title as a heading block | rarely |
-  | `full` | the project's full editor (images, buttons …) | only when the client must put images or buttons in the text |
+  | `default` | the project's Text Editor Settings (what `full` meant before spec change 63) | rarely: when the project's own settings should decide |
+  | `full` | everything the editor can: images, a row of images, embeds, buttons, columns, dividers | an article (blog, news, cases) or a text in which the client must put images or buttons |
 
-  The import passes it on as Cody does (only with Editor.js; ignored with CKEditor). `extract_fields.py` keeps a value set by hand.
+  The import passes it on as Cody does (only with Editor.js; ignored with CKEditor). `extract_fields.py` keeps a value set by hand, but writes `full` when a value holds images, embeds, buttons, columns or a divider (spec change 63). A `richtext` field of a collection may have the same `editor` (`collections[].fields[]`).
 - **Links in rich text**: in `component.html` an internal link is a path (the preview works); `extract_fields.py` writes it as `page:<slug>` in the value, which becomes an internal link of the text editor. External URLs, `mailto:` and `tel:` stay as they are. **No anchor on another page** (`page:<slug>#anchor`, in rich text or in a link field): the import drops the anchor for now (the link goes to the top of the page); an anchor on the same page (`#anchor`) is fine.
+- **Rich text with the block editor** (spec change 63, `editor: "full"`): the value may hold these blocks; the import turns each into an Editor.js block.
+
+  | in the value | becomes |
+  |---|---|
+  | `p`, `h2`–`h6`, `ul`/`ol`/`li` (nested), `strong`, `em`, `u`, `s`, `sub`, `sup`, `a`, `br`, `span data-sm-text-color` | text, heading, list |
+  | `<img src="media:<id>" alt="…">` or `<figure><img …></figure>` (in `component.html` the real `src`; `extract_fields.py` writes `media:<id>`) | image from the media library |
+  | `<figure data-sm-images><img …><img …></figure>` (2–4) | row of images |
+  | `<iframe src="https://www.youtube.com/embed/…">`, `player.vimeo.com/video/…`, `google.com/maps/embed…` | embed (another iframe = error) |
+  | `<div class="c-btn-group"><a class="c-btn" data-button-type="primary" href="…">Text</a> …</div>` (1–4, types from `buttons[]`) | row of buttons |
+  | `<hr>` | divider |
+  | `<div data-sm-columns="1-2"><div>…</div><div>…</div></div>` – `1-1`, `1-2`, `2-1`, `1-3`, `3-1`, `1-1-1`, `1-2-1`, `2-1-1`, `1-1-2`, `1-1-1-1`; as many children as columns; all blocks above inside a column, no columns in columns | columns |
+  | `<div data-sm-embed="custom">…</div>` | own embed code (only when really needed) |
+  | `blockquote`, `figcaption`, `table` | no block yet (warning): paragraphs / a paragraph below the image / HTML the client cannot edit |
+  | own `div`s, classes, `style`, `id`, other elements | error |
+
+  Links: `page:<slug>`, `item:<collection>/<item-key>` (the detail page of an item; in `component.html` the path `/<collection page>/<item slug>`), `media:<id>` (document), external, `mailto:`, `tel:`, `#anchor`. A class on a link is lost at the first edit (warning): style links via the field. With `inline`, `basic`, `heading` and `default` none of the blocks above except text, headings (`heading`, `default`) and lists (`basic`, `default`) – `check_package.py` errors. Style the blocks via the field (`.article img`, `.article hr`) and never restyle `.c-btn` (use `a:not(.c-btn)` for links).
 - **CSS**: style the field (`.field-text`, `.intro`), not the `p` inside it – a selector such as `:is(p,.field-text)` would then match both and double a margin. Spacing between paragraphs comes from `base.css`: `.field-text > * + * { margin-top: .75em }` (and `p { margin: 0 }`).
 
 ## Content as a list of blocks

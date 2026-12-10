@@ -297,7 +297,11 @@ def main(pkg, page="home"):
     def rich_html(v):   # rich text values: page:, item:, media: → preview paths (spec changes 48, 63)
         v = re.sub(r'href="page:([a-z0-9-]+)', lambda m_: 'href="' + ("index" if m_.group(1) == home_slug else m_.group(1)) + '.html', str(v))
         v = re.sub(r'href="item:([a-z0-9-]+)/([a-z0-9_-]+)"', lambda m_: 'href="' + item_href(m_.group(1), next((i for i in items.get(m_.group(1), []) if i.get("key") == m_.group(2)), None)) + '"', v)
-        return re.sub(r'src="(media:[^"]+)"', lambda m_: 'src="' + media_url(m_.group(1)) + '"', v)
+        def img_(m_):   # the editor publishes an image of the media library with its size; lazy below the fold
+            mi = media.get(m_.group(1).split(":", 1)[1]) or {}
+            wh = (f' width="{mi["width"]}" height="{mi["height"]}"' if mi.get("width") and mi.get("height") else "")
+            return 'src="' + media_url(m_.group(1)) + '"' + wh + ' loading="lazy"'
+        return re.sub(r'src="(media:[^"]+)"', img_, v)
     def item_value(it, key, col, raw=False):
         if key == "link": return item_href(col, it)
         if key == "title": return txt(it.get("title"))

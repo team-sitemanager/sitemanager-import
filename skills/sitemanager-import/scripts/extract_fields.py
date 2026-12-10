@@ -61,6 +61,7 @@ FORM_SETTINGS = (("recipient", "data-sm-recipient"), ("subject", "data-sm-subjec
                  ("error", "data-sm-error"), ("redirect", "data-sm-redirect"), ("copy_to_visitor", "data-sm-copy-to-visitor"))
 NO_FIELD_INPUT = {"hidden", "submit", "button", "reset", "image"}
 PAGES = {}   # internal path -> page slug
+EXAMPLES = {}   # component -> rich text field -> the example HTML of a field with data-sm-source
 ITEMS = {}   # internal path of an item's detail page -> (collection, key, collection page slug) (spec change 63 d)
 FULL_RE = re.compile(r"<(img|figure|iframe|hr)\b|class=\\?\"c-btn-group|data-sm-columns|data-sm-embed")   # blocks that need editor full
 
@@ -192,7 +193,8 @@ def sourced(el, idx, err, cid):
     """(type, value, extra) of a field; with data-sm-source="item:<key>" the value is that source (spec change 57)."""
     src = el.get("data-sm-source")
     if src is None: return field_of(el, idx, err, cid)
-    t, _, ex = field_of(el, idx, [], cid)   # the example content needs no media item
+    t, ex_v, ex = field_of(el, idx, [], cid)   # the example content needs no media item
+    if t == "richtext": EXAMPLES.setdefault(cid, {})[el.get("data-sm-field")] = ex_v   # its editor follows the example (spec change 63)
     if not SOURCE_RE.fullmatch(src): err.append(f"{cid}: field '{el.get('data-sm-field')}': data-sm-source=\"{src}\" (item:<key>)")
     return t, src, ex
 
@@ -569,6 +571,8 @@ def set_editors(defs, vals, warn=None, cid=""):
     full when a value holds images, embeds, buttons, columns or a divider (spec change 63), also over a lower editor set by hand."""
     seen = {}
     walk_values(defs, vals, lambda d, v, w: (seen.setdefault(id(d), []).append(v), v)[1] if d["type"] == "richtext" else v, "")
+    for d in defs:   # a field from the item (data-sm-source): the example in the HTML decides
+        if d["type"] == "richtext" and d["name"] in EXAMPLES.get(cid, {}): seen.setdefault(id(d), []).append(EXAMPLES[cid][d["name"]])
     def walk(ds):
         for d in ds:
             if d["type"] == "richtext" and any(FULL_RE.search(str(x)) for x in seen.get(id(d), [])) and d.get("editor") != "full":

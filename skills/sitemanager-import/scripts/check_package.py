@@ -1144,7 +1144,7 @@ def platform_checks(pkg, sm, st, comps, tokens_root, F, W, ok):
         # component CSS may not restyle .c-btn
         for sl, decl in css_rules(css):
             for s in sl:
-                lc = last_compound(s)
+                lc = re.sub(r":not\([^)]*\)", "", last_compound(s))   # a.not(.c-btn) is not a rule on a button
                 if not has_class(lc, "c-btn"): continue
                 hov_ = re.search(r":(hover|focus|focus-visible|active)\b", lc)
                 bad = [k for k in decl if k in BTN_PROPS or k.startswith("padding") or k == "border-radius" or k.startswith("border-") and k.endswith("radius")]
@@ -1803,7 +1803,7 @@ def editor_html_check(where, html_, preset, F, W):
     """A rich text value against the allowed HTML of its editor preset (spec change 63 c, e). full = text, images, a row of 2–4 images,
     embeds (YouTube, Vimeo, Google Maps), a row of 1–4 buttons, a divider and columns; the import turns it into blocks of Editor.js."""
     if not isinstance(html_, str) or not html_.strip() or html_.startswith("item:"): return
-    preset = preset if preset in EDITORS else "inline"
+    if preset not in EDITORS: return   # reported with the field
     EDCTX["n"] += 1; EDCTX["presets"][preset] = EDCTX["presets"].get(preset, 0) + 1
     soup = BeautifulSoup(html_, "html.parser"); bad, warn = [], set()
     def err(m):
@@ -1987,6 +1987,9 @@ def item_source_check(where, ftype, v, col, F, W, fdef=None):
     if kind not in acc: F.append(f"{where}: {v} ({kind.replace('item', '') or kind}) does not fit a {ftype} field" + (" – HTML in a text field" if kind == "richtext" and ftype == "text" else "")); return
     if kind == "itemlink" and col.get("detail_pages") is False: F.append(f"{where}: item:link but collection {col.get('slug')} has no detail pages")
     if kind == "itemdate": W.append(f"{where}: {v} – the package does not fill date_from/date_to of an item (always empty for now, Q65 b)")
+    if ftype == "richtext" and kind == "richtext" and fdef is not None:   # spec change 63: the same editor as the field of the item
+        ce = next((f.get("editor") for f in col.get("fields") or [] if isinstance(f, dict) and f.get("key") == key), None)
+        if ce and (fdef.get("editor") or "inline") != ce: W.append(f"{where}: {v} – editor {fdef.get('editor') or 'inline'} on the component field, {ce} on the field of the item: give both the same editor (spec change 63)")
     if ftype in ("option", "color"):   # Q65 c: the value of the item becomes a class or attribute value
         s_ = col.get("slug"); fd_ = next((f for f in col.get("fields") or [] if isinstance(f, dict) and f.get("key") == key), {})
         if kind == "options": vals = [(f"collections → {s_}.{key} option", o.get("value")) for o in fd_.get("options") or [] if isinstance(o, dict)]
@@ -2111,7 +2114,7 @@ def detail_checks(pkg, sm, comps, all_html, F, W, ok):
     item_files = {}   # rel file -> collection slug
     for f, its_ in sorted(ITEM_PAGES.items()):
         s, k, wl = its_[0]
-        if len(its_) > 1: F.append(f"{f}: the own page of {len(its_)} items ({', '.join(x[2] for x in its_[:3])}) – one file per item"); continue
+        if len(its_) > 1: F.append(f"{f}: the own page of {len(its_)} items ({', '.join(x[2] for x in its_[:3])}) – one file per item"); item_files[f] = s; continue
         if f in page_files: F.append(f"{wl}: detail.file {f} is also a page of pages[] – an own detail page is not in pages[] or the menu"); continue
         if f in tpl_files: F.append(f"{wl}: detail.file {f} is the detail template of collection {tpl_files[f]}"); continue
         if not os.path.exists(os.path.join(pkg, f)): F.append(f"{wl}: detail.file {f} is missing"); continue
@@ -2134,7 +2137,7 @@ def detail_checks(pkg, sm, comps, all_html, F, W, ok):
     for pj_ in page_jsons(pkg):
         rel = os.path.relpath(pj_, pkg).replace(os.sep, "/")
         if rel in page_files or rel in tpl_files: continue
-        if rel in item_files: continue
+        if rel in item_files or rel in ITEM_PAGES: continue
         try: pj = json.load(open(pj_, encoding="utf-8"))
         except Exception: continue
         if "item" in pj: F.append(f"{rel}: \"item\": \"{pj['item']}\" but no item has it as detail.file in its .jsonl (spec change 62)"); continue
@@ -2239,7 +2242,7 @@ def detail_checks(pkg, sm, comps, all_html, F, W, ok):
         for d in c.get("fields", []):
             if d.get("type") in ("list", "repeater", "form"): continue
             v = vals.get(d.get("name"), d.get("default"))
-            if isinstance(v, str) and v.startswith("item:"): out.append((d, v))
+            if isinstance(v, str) and v.startswith("item:") and "/" not in v: out.append((d, v))   # item:<collection>/<key> is a link, not a source
         return out
     for cid in lay_ids:
         c = comps.get(cid)
@@ -2446,7 +2449,7 @@ def main(pkg):
         ok.append(f"site: logo {site.get('logo')}, favicon {site.get('favicon')}")
     ok.append(f"{len(media)} media items, {len(albums)} albums")
     refs = set()
-    for p in alljson: refs |= set(re.findall(r'"media:([^"]+)"', open(p, encoding="utf-8").read()))
+    for p in alljson: refs |= set(re.findall(r'"media:([^"\\]+)\\?"', open(p, encoding="utf-8").read()))   # also src=\"media:…\" in rich text (spec change 63)
     for r in sorted(refs):
         if r not in media: F.append(f"media:{r} does not exist in media.json")
     ok.append(f"{len(refs)} distinct media: references checked")
