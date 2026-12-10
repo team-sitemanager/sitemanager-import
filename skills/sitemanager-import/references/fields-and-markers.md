@@ -378,6 +378,12 @@ with `{ "label": "Over ons", "anchor": "over-ons" }` in `menu[]`. The platform r
 - **Skip link**: `data-sm-skip-link`. The header is a layout component with the same HTML on every page, so it cannot point to an id per page: the header JS moves the focus to the first content component (the first `[data-sm-comp]` that is not a header or footer component; `#main` keeps working in the preview).
 - **`data-theme` on the root of every header and footer component**, also a light one (`data-theme="light"`): they sit in the layout, outside `main#sw_content`, so without a theme the buttons of the global stylesheet have no colour (an empty button with only its border). check_package warns.
 - `data-sm-layer="top"` on the root of a fixed/sticky header (the CMS view keeps it on top). A header that lies fixed over the hero (`over_hero: true`): the root is `position: relative` with a `z-index`, the fixed bar is a child; no `transform`/`filter` on an ancestor of the fixed bar.
+- **Page background photo** (spec change 65): never a fixed layer behind the page (`position: fixed` + negative `z-index`) in a component – in the CMS view every component is its own stack and the layer covers the others. A colour or CSS pattern = `stylesheet.json → page_background`. A photo behind the whole page, until the import can set a file as page background (design files): one block of the header with `data-sm-layer="background"` and exactly one image field; the CMS view puts it behind all components:
+
+  ```html
+  <div class="hdr__bg" data-sm-block="background" data-sm-layer="background"><img class="hdr__bg-img" data-sm-field="background" src="../../media/site/…-baksteen.jpg" alt="…" width="2000" height="1600"></div>
+  ```
+  `block_labels: {"background": "Page background"}`, `page_background.color` = the colour of the photo, a line in `report.md`.
 - The hero component has **`data-sm-hero`** on its root. Pages without a hero (placeholders, later pages) need a solid header: put the page-wide rule in `base.css`, e.g. `body:not(:has([data-sm-hero])) [data-sm-comp="header"]{position:sticky;top:0}` + a background on the bar (not with `+`/`~`; there is no page class on `body`).
 
 ## Ids

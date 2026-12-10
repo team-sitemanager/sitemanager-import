@@ -42,6 +42,7 @@ media.json
 stylesheet.json
 - [ ] has `colors`, `fonts`, `fonts_source` (object with `url`), `scale`, `buttons`, `base_css`, `base_js`; every colour value equals its token in `:root` of base.css
 - [ ] `page_background.color` = the background of the design as a token of `colors[]` (also white); a pattern only as CSS in `image` (gradients and/or an svg data URI with the colours written out, ≤ 4 KB, no `{ } ;` outside `url()`), never a file; `body` in `base.css` has the same background (spec change 61)
+- [ ] no `position: fixed` with a negative `z-index` in a component or `base.css` (it covers the other components in the CMS view); a photo behind the whole page = one header block with `data-sm-layer="background"` and one image field, mentioned in `report.md` (spec change 65)
 - [ ] `container` = the content width and the gutter of `.l-container` in the design (`width`, `gutter`, optional `gutter_tablet`/`gutter_mobile`; px or rem); no `spacing.container` (spec change 54)
 - [ ] the body text is **1rem** (`scale.body` 1rem + `size_px`; `body{font-size:1rem}`; no font-size on `html`/`:root`) and every rem in `base.css` and `component.css` is relative to it (spec change 52)
 - [ ] every button type a component uses (`data-button-type`, the options of a button type field) has an item in `buttons[]`, also an own type (`a-z0-9_-`, e.g. `light`); no button look and no CSS `border` on `.c-btn` in `base.css`; at least one `font` gives the line-height (e.g. `600 16px/1.2 …`) (spec change 59)

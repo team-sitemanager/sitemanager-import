@@ -52,6 +52,9 @@ default category from the import).
 Page background (spec change 61, Q71): stylesheet.json → page_background {color, image?, repeat?, size?, position?, attachment?};
 color a token of colors[]/#hex/rgb()/hsl()/transparent, image only gradients and svg data URIs (max 4 KB, no { } ; outside url(); a file =
 warning: not imported), the same background as body/html in base.css (warning), a body background in base.css without page_background (warning).
+Fixed layers (spec change 65, Q74): position: fixed with a negative z-index in a component or base.css (warning: in the CMS view such
+a layer lies over the other components; the page background belongs in page_background); a photo behind the whole page = one block of the
+header with data-sm-layer="background" and one image field (error elsewhere or with other content; one per package).
 Album lists (spec change 64, Q73): an album field on a block element at the top level, its first child = the item template (with an <img>
 an image album, otherwise a document album that needs an <a href>), media_type image|file matching the template, the value (default and
 placements) = an album of albums[] or album:<slug> (error), no markers inside the album (error); warnings for ids or (image album) fixed
@@ -197,7 +200,7 @@ def html_rules(c, h, W_):
     if r.has_attr("id"): F.append(f"component {cid}: id=\"{r['id']}\" on the root – the platform gives the root its own id; an anchor is data-sm-anchor=\"…\"")
     for el in r.find_all(attrs={"data-sm-hero": True}) + ([r] if r.has_attr("data-sm-hero") else []):
         if el is not r: F.append(f"component {cid}: data-sm-hero belongs on the root of the hero component")
-    if r.has_attr("data-sm-layer") and (r.get("data-sm-layer") != "top" or c.get("type") != "header"): F.append(f"component {cid}: data-sm-layer=\"top\" only on the root of a header")
+    if r.has_attr("data-sm-layer") and (r.get("data-sm-layer") != "top" or c.get("type") != "header"): F.append(f"component {cid}: data-sm-layer=\"top\" only on the root of a header" + (" (data-sm-layer=\"background\" belongs on the block of the page background, spec change 65)" if r.get("data-sm-layer") == "background" else ""))
     for el in r.find_all(attrs={"data-sm-repeater": True}) + ([r] if r.has_attr("data-sm-repeater") else []):
         if el.name in INLINE or any(p.name in INLINE for p in el.parents if p is not None and p.name): F.append(f"component {cid}: repeater '{el['data-sm-repeater']}' in an inline element <{el.name if el.name in INLINE else next(p.name for p in el.parents if p.name in INLINE)}> – a repeater gives blocks: put it on a div/ul/ol/tbody/section (one text field with <br> for a title over several lines)")
     for el in r.find_all("p", attrs={"data-sm-field": True}):
@@ -963,6 +966,55 @@ def page_background_checks(pkg, st, tokens_root, F, W, ok):
         ok.append(f"page background: {col}" + (f" + pattern ({n_layers} layer{'s' if n_layers != 1 else ''}, {len(img.encode('utf-8'))} bytes)" if isinstance(img, str) else "") + " → --color_body-bg")
 
 DYN_PSEUDO = re.compile(r"::?(after|before)\b|:(hover|focus|focus-visible|focus-within|active|visited|link|target)\b")
+
+def _z_negative(v):
+    m = re.match(r"\s*(-\d+)", (v or "").replace("!important", ""))
+    return bool(m) and int(m.group(1)) < 0
+
+def fixed_layer_checks(pkg, comps, st, F, W, ok):
+    """Spec change 65 (Q74): no fixed, full-screen layer behind the page (position: fixed + a negative z-index) in a component:
+    in the CMS view every component is its own stack, so such a layer lies over the content of the other components. The background
+    of the whole page = stylesheet.json → page_background (colour, CSS pattern; spec change 61). A photo behind the whole page, as long as
+    the import cannot set a file as page background (design files, sprint 27): one block of the header with data-sm-layer="background"
+    and one image field (the CMS view puts it behind all components)."""
+    marked = []
+    for cid, c in comps.items():
+        hp = os.path.join(pkg, "components", cid, "component.html"); cp = os.path.join(pkg, "components", cid, "component.css")
+        if not os.path.exists(hp): continue
+        soup = BeautifulSoup(open(hp, encoding="utf-8").read(), "html.parser")
+        roots = soup.find_all(True, recursive=False)
+        r = roots[0] if roots else None
+        ftypes = {f.get("name"): f.get("type") for f in c.get("fields") or [] if isinstance(f, dict)}
+        layers = []
+        for el in soup.find_all(attrs={"data-sm-layer": True}):
+            if el is r: continue
+            v = el.get("data-sm-layer")
+            if v != "background": F.append(f"component {cid}: data-sm-layer=\"{v}\" on <{el.name}> – inside a component only data-sm-layer=\"background\" (the page background, spec change 65); \"top\" belongs on the root of a header"); continue
+            if c.get("type") != "header": F.append(f"component {cid}: data-sm-layer=\"background\" only in the header (a layout component, on every page; spec change 65)"); continue
+            if not el.has_attr("data-sm-block"): F.append(f"component {cid}: data-sm-layer=\"background\" belongs on a block (data-sm-block), so the client can select and replace the photo in the CMS"); continue
+            flds = ([el] if el.has_attr("data-sm-field") else []) + el.find_all(attrs={"data-sm-field": True})
+            if len(flds) != 1 or ftypes.get(flds[0].get("data-sm-field")) != "image" or el.find(attrs={"data-sm-repeater": True}):
+                F.append(f"component {cid}: the page background block '{el['data-sm-block']}' holds exactly one image field and nothing else (spec change 65)"); continue
+            layers.append(el); marked.append(f"{cid}/{el['data-sm-block']}")
+        if not os.path.exists(cp): continue
+        for sels, decl in css_rules(open(cp, encoding="utf-8").read()):
+            if decl.get("position", "").replace("!important", "").strip().lower() != "fixed" or not _z_negative(decl.get("z-index")): continue
+            covered = False
+            for sel in sels:
+                try: hits = soup.select(sel)
+                except Exception: hits = []
+                if hits and all(any(h is l or l in h.parents for l in layers) for h in hits): covered = True
+            if covered: continue
+            W.append(f"component {cid}: {', '.join(sels)[:80]} is a fixed layer behind the page (position: fixed + z-index {decl.get('z-index')}) – in the CMS view every component is its own stack, so the layer lies over the other components. The background of the whole page belongs in stylesheet.json → page_background (colour, CSS pattern; spec change 61); a photo behind the whole page: a block with data-sm-layer=\"background\" in the header, until the import can set a file as page background (spec change 65)")
+    bp = os.path.join(pkg, st.get("base_css") or "base.css")
+    if os.path.exists(bp):
+        for sels, decl in css_rules(open(bp, encoding="utf-8").read()):
+            if decl.get("position", "").replace("!important", "").strip().lower() == "fixed" and _z_negative(decl.get("z-index")):
+                W.append(f"base.css: {', '.join(sels)[:80]} is a fixed layer behind the page (position: fixed + z-index {decl.get('z-index')}) – it lies over the other components in the CMS view; use stylesheet.json → page_background or the page background block of the header (spec change 65)")
+    if len(marked) > 1: F.append(f"more than one page background block (data-sm-layer=\"background\"): {', '.join(marked)} – one per package, in the header (spec change 65)")
+    if marked:
+        if not isinstance(st.get("page_background"), dict): W.append("page background block in the header but no stylesheet.json → page_background: give it the colour of the photo (shown while the photo loads, and in the stylesheet; spec change 65)")
+        ok.append(f"page background photo as a block of the header: {marked[0]} (data-sm-layer=\"background\", until the import sets a file as page background; spec change 65)")
 
 def _select(soup, sel):
     try: return soup.select(DYN_PSEUDO.sub("", sel).strip() or "*")
@@ -2753,6 +2805,7 @@ def main(pkg):
         if os.path.exists(cp_): hover_checks(f"component {cid_}", open(cp_, encoding="utf-8").read(), open(hp_, encoding="utf-8").read() if os.path.exists(hp_) else "", W)
     theme_checks(pkg, comps, tokens_root, W)
     page_background_checks(pkg, st, tokens_root, F, W, ok)
+    fixed_layer_checks(pkg, comps, st, F, W, ok)
     platform_checks(pkg, sm, st, comps, tokens_root, F, W, ok)
     bjp = os.path.join(pkg, st.get("base_js") or "base.js")
     if os.path.exists(bjp):

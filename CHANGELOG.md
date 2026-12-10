@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.0.0-beta.22 – 2026-12-10
+No fixed page layers in a component (spec change 65, Q74; the platform found that the brick photo of Pleisterwerken Stefan Coppens – a fixed layer behind the page in the header – covered every component in the CMS view, where each component is its own stack).
+- **Rule:** no `position: fixed` with a negative `z-index` in a component or `base.css`. A colour or CSS pattern behind the page = `stylesheet.json → page_background` (spec change 61); a photo of one section = an image block of that section.
+- **Photo behind the whole page** (transitional, until the import can set a file as page background – platform sprint 27 Design Files): one block of the header with `data-sm-layer="background"` and exactly one image field; the CMS view puts it behind all components. `page_background.color` = the colour of the photo; a line in `report.md`.
+- `check_package.py`: warning for `position: fixed` + negative `z-index` (component CSS outside the marked block, base.css); error for `data-sm-layer="background"` outside the header, not on a block, on a block with anything but one image field, or more than once; warning for such a block without `page_background`; `data-sm-layer` on the root stays `top` (header only).
+- References: `fields-and-markers.md`, `spec-summary.md`, `checklist.md`, `SKILL.md`.
+
 ## 2.0.0-beta.21 – 2026-12-10
 Album lists (spec change 64, Q73; the import is built and tested by the platform with the package of Pleisterwerken Stefan Coppens: Fotoboek with a working lightbox).
 - **Album field** = an album list of the platform: `data-sm-field` + `data-sm-album` on a block element (not `p`/`span`/`a`/a heading, not in a repeater or list); the **first child** is the item template, the other children are examples. With an `<img>` an image album (src, alt, width/height and every attribute pointing to the template image – a lightbox `href`, a `data-*` – become the item's variables), without one a document album (the `<a href>` becomes the file, a link with only text gets the file name; items `media.json` `type: "file"`). Value = the album slug (`album:<slug>` is accepted too); the import shows every item of the album in the order of `media.json`; ids in the template are removed.
