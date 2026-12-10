@@ -31,6 +31,8 @@ A placement whose own value of a top-level text, rich text, image or link field 
 Rich text with the block editor (spec change 63): src="media:<id>" → the image, href="item:<collection>/<key>" → the preview of that item,
 and an approximation of the published blocks (columns side by side and stacked on mobile, a row of images, a 16:9 embed, buttons with the
 platform classes); the text style comes from base.css (.field-text).
+Design files (spec change 66): url("media:<id>") of a design item in base.css and stylesheet.json → page_background.image = the file of the
+package; the page background is drawn as the import writes it (after base.css; a design file with attachment fixed = body::before).
 Album lists (spec change 64): an album field shows every item of its album in the order of media.json, built from the first child
 (the item template) as the import does; the other children in component.html are examples only."""
 import json, os, sys, re, html, glob, unicodedata, copy
@@ -124,6 +126,27 @@ def container_css(st):
            f":root{{--container-gutter:{c['gutter']};--container-width:calc({c['width']} + 2 * var(--container-gutter))}}"]
     if c.get("gutter_tablet"): out.append(f"@media (max-width:{tab - 0.02}px){{:root{{--container-gutter:{c['gutter_tablet']}}}}}")
     if c.get("gutter_mobile"): out.append(f"@media (max-width:{mob - 0.02}px){{:root{{--container-gutter:{c['gutter_mobile']}}}}}")
+    return "\n".join(out)
+
+def page_bg_css(st, media):
+    """stylesheet.json → page_background as the import writes it (spec changes 61, 66): the colour on body (the platform rule
+    body { background: var(--color_body-bg) } beats base.css), the image layers with url("media:<id>") → the design file of the package;
+    a design file with attachment fixed = a fixed layer body::before (background-attachment: fixed fails on iOS)."""
+    pb = st.get("page_background")
+    if not isinstance(pb, dict) or not pb.get("color"): return ""
+    img = pb.get("image")
+    def res(v):
+        v = re.sub(r"^\s*media:([^\s,]+)\s*$", r'url("media:\1")', v)
+        return re.sub(r"media:([A-Za-z0-9._/-]*[A-Za-z0-9_-])", lambda m: "../" + (media.get(m.group(1)) or {}).get("file", m.group(0)), v)
+    props = "".join(f"background-{k}:{pb[k]};" for k in ("repeat", "size", "position") if pb.get(k))
+    out = ["/* page background from stylesheet.json (preview; the import writes it in Tokens & Setup) */", f"body{{background-color:{pb['color']}}}"]
+    if isinstance(img, str) and img.strip():
+        design = "media:" in img
+        if design and "fixed" in str(pb.get("attachment") or "").lower():
+            out.append("body{isolation:isolate;background-image:none}")
+            out.append(f'body::before{{content:"";position:fixed;top:0;right:0;bottom:0;left:0;z-index:-1;pointer-events:none;background-color:{pb["color"]};background-image:{res(img)};{props}}}')
+        else:
+            out.append(f"body{{background-image:{res(img)};{props}" + (f"background-attachment:{pb['attachment']};" if pb.get("attachment") else "") + "}")
     return "\n".join(out)
 
 def platform_css(sm, st):
@@ -454,7 +477,8 @@ def main(pkg, page="home"):
                 fill_option(el, item_value(current, el["data-sm-option-source"][5:], cur_col, raw=True), el.get("data-sm-options", "").split("|"), el.get("data-sm-option-attr"))
         return str(soup)
     MENU = menu_html(sm)
-    css, head_h, main_h, foot_h, js_comp, effects = [root_css(st), platform_css(sm, st), container_css(st), editor_css(), read(os.path.join(pkg, st.get("base_css", "base.css")))], [], [], [], [], []
+    base_css = re.sub(r"media:([A-Za-z0-9._/-]*[A-Za-z0-9_-])", lambda m: "../" + media[m.group(1)]["file"] if media.get(m.group(1), {}).get("file") else m.group(0), read(os.path.join(pkg, st.get("base_css", "base.css"))))   # design files (spec change 66)
+    css, head_h, main_h, foot_h, js_comp, effects = [root_css(st), platform_css(sm, st), container_css(st), editor_css(), base_css, page_bg_css(st, media)], [], [], [], [], []
     lay = sm.get("layout") or {}
     order = [{"component": "components/" + c, "type": "header"} for c in lay.get("header", [])] + \
             [pl for pl in pag["components"] if pl.get("type") not in ("header", "footer")] + \

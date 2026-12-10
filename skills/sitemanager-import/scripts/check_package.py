@@ -53,8 +53,13 @@ Page background (spec change 61, Q71): stylesheet.json → page_background {colo
 color a token of colors[]/#hex/rgb()/hsl()/transparent, image only gradients and svg data URIs (max 4 KB, no { } ; outside url(); a file =
 warning: not imported), the same background as body/html in base.css (warning), a body background in base.css without page_background (warning).
 Fixed layers (spec change 65, Q74): position: fixed with a negative z-index in a component or base.css (warning: in the CMS view such
-a layer lies over the other components; the page background belongs in page_background); a photo behind the whole page = one block of the
-header with data-sm-layer="background" and one image field (error elsewhere or with other content; one per package).
+a layer lies over the other components; the page background belongs in page_background); a block with data-sm-layer="background"
+(65 b, transitional) = warning: replace it by a design file in page_background (spec change 66), also next to page_background.image.
+Design files (spec change 66, Q78): media.json type "design" = a file of Design > Design Files (every one, also unused): only file (design/),
+no url; jpg/jpeg/png/gif/webp/avif/svg, ≤ 5 MB, ≤ 6000 px per side (warning over 1 MB), a safe svg (no script, on…=, foreignObject,
+external references, DOCTYPE/ENTITY); media:<id> of a design item only in page_background.image ("media:<id>" alone or one url("media:<id>")
+among gradients/svg data URIs) and in base.css inside url() – not in component.css (also no var() of a base.css custom property that holds
+one), fields or other JSON; media: of another type in page_background or base.css = error; the same name twice, album/alt/description = warning.
 Album lists (spec change 64, Q73): an album field on a block element at the top level, its first child = the item template (with an <img>
 an image album, otherwise a document album that needs an <a href>), media_type image|file matching the template, the value (default and
 placements) = an album of albums[] or album:<slug> (error), no markers inside the album (error); warnings for ids or (image album) fixed
@@ -66,10 +71,12 @@ import json, os, sys, re, subprocess, glob, shutil, html as htmlmod
 from bs4 import BeautifulSoup, Tag
 
 REQUIRED_FILES = ["sm-package.json", "stylesheet.json", "media.json", "base.css", "base.js", "design-log.md", "report.md", "preview/index.html", "effects/README.md"]
-SYSTEM_DIRS = {"pages", "components", "effects", "media", "logos", "video", "audio", "files", "preview", "collections"}
-MEDIA_TYPES = ("image", "icon", "video", "audio", "file")
+SYSTEM_DIRS = {"pages", "components", "effects", "media", "logos", "video", "audio", "files", "preview", "collections", "design"}
+MEDIA_TYPES = ("image", "icon", "video", "audio", "file", "design")
 TYPE_EXT = {"image": {"jpg", "jpeg", "png", "gif", "webp", "svg"}, "icon": {"svg"}, "video": {"mp4"},
-            "audio": {"mp3"}, "file": {"pdf", "docx", "xlsx", "pptx"}}
+            "audio": {"mp3"}, "file": {"pdf", "docx", "xlsx", "pptx"},
+            "design": {"jpg", "jpeg", "png", "gif", "webp", "avif", "svg"}}   # design files (spec change 66)
+DESIGN_MAX_BYTES, DESIGN_MAX_SIDE, DESIGN_HEAVY = 5e6, 6000, 1e6           # the rules of Design Files; heavy = loaded on every page
 IMG_MAX_BYTES, IMG_MAX_SIDE, IMG_MAX_MP = 10e6, 4000, 25e6                   # platform limits
 DOC_MAX_BYTES, VIDEO_MAX_BYTES, LOGO_MAX_W = 30e6, 100e6, 1000
 try:
@@ -82,6 +89,7 @@ MAX_BYTES = 60000
 TAG_LEVELS = ("h1", "h2", "h3", "h4", "h5", "h6")
 VOID_EL = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"}
 BASE_CSS = [""]   # base.css of the package
+MEDIA_L = []      # media.json of the package
 ICON_KINDS = {}   # icon fields: library (one colour) / code (the svg of the design)
 EDITORS = ("inline", "basic", "heading", "default", "full")   # spec change 63: default = the project's Text Editor Settings (the old full), full = everything on
 SENTENCE_RE = re.compile(r"[.!?…]\s+[A-ZÀ-ÖØ-Þ0-9€\"'“(]")
@@ -909,7 +917,7 @@ def page_background_checks(pkg, st, tokens_root, F, W, ok):
         else: col_ok = True
         if not t: W.append(f"stylesheet.json → page_background.color = {col}: a fixed colour – prefer the token of colors[], so the page follows the palette")
     img = pb.get("image")
-    n_layers, file_layer = 0, False
+    n_layers, file_layer, design_layers = 0, False, []
     if img is not None:
         if not isinstance(img, str) or not img.strip(): F.append("stylesheet.json → page_background.image must be a non-empty CSS string (gradients and/or url(\"data:image/svg+xml,…\"))"); img = None
     if img is not None:
@@ -936,11 +944,19 @@ def page_background_checks(pkg, st, tokens_root, F, W, ok):
                     continue
                 if u.lower().startswith("data:"): F.append(f"stylesheet.json → page_background.image: {u[:30]}… – only svg data URIs (data:image/svg+xml) and gradients; draw the pattern as svg or gradient"); continue
                 file_layer = True
-                W.append(f"stylesheet.json → page_background.image: url({u[:60]}) is a file – the import does not import a pattern file yet (only the colour is set, with a message in Checks): draw the pattern as an svg data URI or a gradient (spec change 61 c)"); continue
-            if layer.lower().startswith("media:"):
+                if u.startswith("media:"): design_layers.append(u[6:]); continue
+                F.append(f"stylesheet.json → page_background.image: url({u[:60]}) is a file path – a file behind the page is a design item of media.json (type \"design\") written as url(\"media:<id>\") (spec change 66)"); continue
+            if layer.startswith("media:"):
                 file_layer = True
-                W.append(f"stylesheet.json → page_background.image: {layer} is a file – the import does not import a pattern file yet (only the colour is set): draw the pattern as an svg data URI or a gradient (spec change 61 c)"); continue
+                if n_layers > 1 or len(_top_split(img)) > 1: F.append(f"stylesheet.json → page_background.image: {layer} without url() only as the whole value; in layers write url(\"{layer}\") (spec change 66)")
+                design_layers.append(layer[6:]); continue
             F.append(f"stylesheet.json → page_background.image: layer {layer[:60]!r} – only linear-/radial-/conic-gradient() (also repeating-) and url(\"data:image/svg+xml,…\")")
+    media = {m.get("id"): m for m in MEDIA_L if isinstance(m, dict)}
+    if len(design_layers) > 1: F.append(f"stylesheet.json → page_background.image: {len(design_layers)} files ({', '.join('media:' + x for x in design_layers)}) – max. one url(\"media:<id>\"), the other layers gradients or svg data URIs (spec change 66)")
+    for d_ in design_layers:
+        m_ = media.get(d_)
+        if not m_: F.append(f"stylesheet.json → page_background.image: media:{d_} does not exist in media.json")
+        elif m_.get("type") != "design": F.append(f"stylesheet.json → page_background.image: media:{d_} has type {m_.get('type')} – a file behind the page is a design file: media.json type \"design\" (the client replaces it in Design Files, not in the media library; spec change 66)")
     for k in ("repeat", "size", "position", "attachment"):
         if k not in pb: continue
         v = pb[k]
@@ -957,13 +973,18 @@ def page_background_checks(pkg, st, tokens_root, F, W, ok):
         c = color_of(col, tokens_root)
         if not (c and c[:3] == (255, 255, 255)) and _norm_css(col) != "transparent":
             W.append(f"stylesheet.json → page_background.color = {col}, but base.css sets no background on body: the preview stays white – give body the same background (spec change 61 d)")
-    if isinstance(img, str) and not file_layer:
+    if design_layers:
+        if bimg and "media:" in bimg: W.append("base.css: body/html repeats the design file of page_background – leave it out of base.css: the import resolves media: in base.css too, so the photo would load twice (and background-attachment: fixed on body fails on iOS); the preview draws page_background itself (spec change 66)")
+        att = str(pb.get("attachment") or "").lower()
+        if "fixed" in att and not pb.get("size"): W.append("stylesheet.json → page_background: a fixed design file without size – a photo behind the page usually needs \"size\": \"cover\" (spec change 66)")
+    elif isinstance(img, str) and not file_layer:
         if not bimg: W.append("stylesheet.json → page_background.image is set, but base.css has no background image on body: the preview misses the pattern – give body the same background-image (spec change 61 d)")
         elif _norm_css(img) not in _norm_css(bimg): W.append("stylesheet.json → page_background.image differs from the background image of body in base.css: the preview shows another pattern than the site – make them the same (spec change 61 d)")
     elif bimg and img is None:
         W.append(f"base.css: body/html has a background image ({bimg[:60]}…) but stylesheet.json → page_background has no image: the site will not show it – add it as page_background.image (spec change 61)")
     if col_ok:
-        ok.append(f"page background: {col}" + (f" + pattern ({n_layers} layer{'s' if n_layers != 1 else ''}, {len(img.encode('utf-8'))} bytes)" if isinstance(img, str) else "") + " → --color_body-bg")
+        fx = " as a fixed layer (body::before)" if design_layers and "fixed" in str(pb.get("attachment") or "").lower() else ""
+        ok.append(f"page background: {col}" + (f" + design file media:{design_layers[0]}{fx}" if design_layers else f" + pattern ({n_layers} layer{'s' if n_layers != 1 else ''}, {len(img.encode('utf-8'))} bytes)" if isinstance(img, str) else "") + " → --color_body-bg")
 
 DYN_PSEUDO = re.compile(r"::?(after|before)\b|:(hover|focus|focus-visible|focus-within|active|visited|link|target)\b")
 
@@ -974,9 +995,9 @@ def _z_negative(v):
 def fixed_layer_checks(pkg, comps, st, F, W, ok):
     """Spec change 65 (Q74): no fixed, full-screen layer behind the page (position: fixed + a negative z-index) in a component:
     in the CMS view every component is its own stack, so such a layer lies over the content of the other components. The background
-    of the whole page = stylesheet.json → page_background (colour, CSS pattern; spec change 61). A photo behind the whole page, as long as
-    the import cannot set a file as page background (design files, sprint 27): one block of the header with data-sm-layer="background"
-    and one image field (the CMS view puts it behind all components)."""
+    of the whole page = stylesheet.json → page_background: a colour, a CSS pattern (spec change 61) or a design file (spec change 66;
+    a photo with attachment fixed becomes a fixed layer body::before in the import). The header block with data-sm-layer="background"
+    (65 b, a transitional form) lapses: a warning, replace it with a design item + page_background (Q76/Q78)."""
     marked = []
     for cid, c in comps.items():
         hp = os.path.join(pkg, "components", cid, "component.html"); cp = os.path.join(pkg, "components", cid, "component.css")
@@ -984,18 +1005,12 @@ def fixed_layer_checks(pkg, comps, st, F, W, ok):
         soup = BeautifulSoup(open(hp, encoding="utf-8").read(), "html.parser")
         roots = soup.find_all(True, recursive=False)
         r = roots[0] if roots else None
-        ftypes = {f.get("name"): f.get("type") for f in c.get("fields") or [] if isinstance(f, dict)}
         layers = []
         for el in soup.find_all(attrs={"data-sm-layer": True}):
             if el is r: continue
             v = el.get("data-sm-layer")
-            if v != "background": F.append(f"component {cid}: data-sm-layer=\"{v}\" on <{el.name}> – inside a component only data-sm-layer=\"background\" (the page background, spec change 65); \"top\" belongs on the root of a header"); continue
-            if c.get("type") != "header": F.append(f"component {cid}: data-sm-layer=\"background\" only in the header (a layout component, on every page; spec change 65)"); continue
-            if not el.has_attr("data-sm-block"): F.append(f"component {cid}: data-sm-layer=\"background\" belongs on a block (data-sm-block), so the client can select and replace the photo in the CMS"); continue
-            flds = ([el] if el.has_attr("data-sm-field") else []) + el.find_all(attrs={"data-sm-field": True})
-            if len(flds) != 1 or ftypes.get(flds[0].get("data-sm-field")) != "image" or el.find(attrs={"data-sm-repeater": True}):
-                F.append(f"component {cid}: the page background block '{el['data-sm-block']}' holds exactly one image field and nothing else (spec change 65)"); continue
-            layers.append(el); marked.append(f"{cid}/{el['data-sm-block']}")
+            if v != "background": F.append(f"component {cid}: data-sm-layer=\"{v}\" on <{el.name}> – \"top\" belongs on the root of a header (spec change 23)"); continue
+            layers.append(el); marked.append(f"{cid}/{el.get('data-sm-block') or el.name}")
         if not os.path.exists(cp): continue
         for sels, decl in css_rules(open(cp, encoding="utf-8").read()):
             if decl.get("position", "").replace("!important", "").strip().lower() != "fixed" or not _z_negative(decl.get("z-index")): continue
@@ -1005,16 +1020,117 @@ def fixed_layer_checks(pkg, comps, st, F, W, ok):
                 except Exception: hits = []
                 if hits and all(any(h is l or l in h.parents for l in layers) for h in hits): covered = True
             if covered: continue
-            W.append(f"component {cid}: {', '.join(sels)[:80]} is a fixed layer behind the page (position: fixed + z-index {decl.get('z-index')}) – in the CMS view every component is its own stack, so the layer lies over the other components. The background of the whole page belongs in stylesheet.json → page_background (colour, CSS pattern; spec change 61); a photo behind the whole page: a block with data-sm-layer=\"background\" in the header, until the import can set a file as page background (spec change 65)")
+            W.append(f"component {cid}: {', '.join(sels)[:80]} is a fixed layer behind the page (position: fixed + z-index {decl.get('z-index')}) – in the CMS view every component is its own stack, so the layer lies over the other components. The background of the whole page belongs in stylesheet.json → page_background: a colour, a CSS pattern or a design file (media.json type \"design\"; a photo with attachment fixed, spec changes 61, 66)")
     bp = os.path.join(pkg, st.get("base_css") or "base.css")
     if os.path.exists(bp):
         for sels, decl in css_rules(open(bp, encoding="utf-8").read()):
             if decl.get("position", "").replace("!important", "").strip().lower() == "fixed" and _z_negative(decl.get("z-index")):
-                W.append(f"base.css: {', '.join(sels)[:80]} is a fixed layer behind the page (position: fixed + z-index {decl.get('z-index')}) – it lies over the other components in the CMS view; use stylesheet.json → page_background or the page background block of the header (spec change 65)")
-    if len(marked) > 1: F.append(f"more than one page background block (data-sm-layer=\"background\"): {', '.join(marked)} – one per package, in the header (spec change 65)")
+                W.append(f"base.css: {', '.join(sels)[:80]} is a fixed layer behind the page (position: fixed + z-index {decl.get('z-index')}) – it lies over the other components in the CMS view; use stylesheet.json → page_background (a photo: a design file with attachment fixed, spec change 66)")
     if marked:
-        if not isinstance(st.get("page_background"), dict): W.append("page background block in the header but no stylesheet.json → page_background: give it the colour of the photo (shown while the photo loads, and in the stylesheet; spec change 65)")
-        ok.append(f"page background photo as a block of the header: {marked[0]} (data-sm-layer=\"background\", until the import sets a file as page background; spec change 65)")
+        W.append(f"page background block with data-sm-layer=\"background\" ({', '.join(marked)}): a photo behind the whole page is now a design file – media.json type \"design\" + stylesheet.json → page_background (image \"media:<id>\", size cover, attachment fixed, color = the colour of the photo); remove the block and its image field (spec change 66; 65 b lapses)")
+        pb = st.get("page_background")
+        if isinstance(pb, dict) and pb.get("image"): W.append("page background block with data-sm-layer=\"background\" next to stylesheet.json → page_background.image: the import shows both (message in Checks) – remove the block (spec change 66)")
+
+SVG_BAD_RE = re.compile(r"<script|\bon[a-z]+\s*=|<foreignobject|<!doctype|<!entity|javascript:|<iframe|<object|<embed", re.I)
+SVG_EXT_RE = re.compile(r"""(?:href|src)\s*=\s*["']\s*(?:https?:|//|data:(?!image/))|url\(\s*["']?\s*(?:https?:|//)|@import""", re.I)
+MEDIA_REF_RE = re.compile(r"media:([A-Za-z0-9._/-]*[A-Za-z0-9_-])")
+
+def design_name(m):
+    """the name of a design file in the platform: seo_name, otherwise the file name, cleaned to a-z A-Z 0-9 - _ (+ the extension)"""
+    import unicodedata
+    base = m.get("seo_name") or os.path.splitext(os.path.basename(str(m.get("file") or "")))[0]
+    base = unicodedata.normalize("NFKD", str(base)).encode("ascii", "ignore").decode()
+    base = re.sub(r"[^A-Za-z0-9_-]+", "", re.sub(r"\s+", "-", base.strip()))
+    return base
+
+def design_checks(pkg, st, media_l, F, W, ok):
+    """Design files (spec change 66, Q78): media.json items with type "design" become files of Design > Design Files (the design that
+    the client does not manage in the CMS: backgrounds, patterns, textures, decorative images), all of them, also when unused.
+    Only file (from the package, folder design/), never url; jpg, jpeg, png, gif, webp, avif, svg; max 5 MB and 6000 px per side;
+    an svg without script, on…=, foreignObject, external references, DOCTYPE/ENTITY. media:<id> of a design item only in
+    stylesheet.json → page_background.image and in base.css (url("media:<id>")); not in component.css (inline in the CMS view:
+    phase 3), fields, rich text or any other JSON. media: of another type in base.css or page_background = error."""
+    items = [m for m in media_l if isinstance(m, dict) and m.get("type") == "design"]
+    media = {m.get("id"): m for m in media_l if isinstance(m, dict)}
+    designs = {m.get("id") for m in items}
+    names, total = {}, 0
+    for m in items:
+        mid = m.get("id"); w = f"design file {mid}"
+        if not mid: F.append("media.json: a design item without id"); continue
+        f_ = m.get("file")
+        if m.get("url"): F.append(f"{w}: url – a design file comes from the package (file), the import does not download it: download it, check it and deliver it as file in design/ (spec change 66)")
+        if not f_:
+            if not m.get("url"): F.append(f"{w}: file is missing (a design file is a file of the package, e.g. design/<name>.webp)")
+            continue
+        fp = os.path.join(pkg, f_)
+        if not os.path.isfile(fp): F.append(f"{w}: file missing: {f_}"); continue
+        if not str(f_).startswith("design/"): W.append(f"{w}: {f_} – design files belong in the folder design/ (recommended, spec change 66)")
+        for k in ("album", "alt", "description"):
+            if k in m: W.append(f"{w}: '{k}' is ignored – a design file has no album, alt or description (decoration; spec change 66)")
+        if m.get("origin") not in ("original", "generated", "client"): F.append(f"{w}: origin must be original, generated or client")
+        ext = os.path.splitext(f_)[1].lstrip(".").lower()
+        if ext not in TYPE_EXT["design"]: F.append(f"{w}: format {ext} – design files: {', '.join(sorted(TYPE_EXT['design']))}"); continue
+        fmt = str(m.get("format") or ext).lower()
+        if fmt != ext and {fmt, ext} != {"jpg", "jpeg"}: W.append(f"{w}: format {fmt} in media.json, the file is .{ext}")
+        size = os.path.getsize(fp); total += size
+        if size > DESIGN_MAX_BYTES: F.append(f"{w}: {size / 1e6:.1f} MB – max. 5 MB (Design Files); make it smaller (webp/avif, max. ±2560 px)")
+        elif size > DESIGN_HEAVY: W.append(f"{w}: {size / 1e6:.1f} MB – a design file loads on every page: aim for well under 1 MB (webp/avif, ±1920–2560 px for a photo behind the page)")
+        if ext == "svg":
+            txt = open(fp, encoding="utf-8", errors="replace").read()
+            bad = SVG_BAD_RE.search(txt)
+            if bad: F.append(f"{w}: the svg holds {bad.group(0)!r} – no script, on…= handlers, javascript:, foreignObject, DOCTYPE/ENTITY or embedded documents (the import sanitises, but the design must not depend on it)")
+            ext_ref = SVG_EXT_RE.search(txt)
+            if ext_ref: F.append(f"{w}: the svg refers to something outside the file ({ext_ref.group(0)[:40]!r}) – an svg used as a background cannot load it; embed it or leave it out")
+        else:
+            wh = None
+            if Image:
+                try:
+                    with Image.open(fp) as im: wh = im.size
+                except Exception as e:
+                    if ext != "avif": F.append(f"{w}: image cannot be read: {e}")
+            if wh:
+                if max(wh) > DESIGN_MAX_SIDE: F.append(f"{w}: {wh[0]}×{wh[1]} px – max. {DESIGN_MAX_SIDE} px per side (Design Files)")
+                if (m.get("width"), m.get("height")) != wh: W.append(f"{w}: width/height {m.get('width')}×{m.get('height')} in media.json, the file is {wh[0]}×{wh[1]}")
+        n = design_name(m)
+        if not n: F.append(f"{w}: no usable name (seo_name or file name with a-z A-Z 0-9 - _)")
+        else:
+            key = f"{n}.{ext}".lower()
+            if key in names: W.append(f"{w}: same name in Design Files as {names[key]} ({n}.{ext}) – the import gives the second one another name (-2); give each design file its own seo_name")
+            names.setdefault(key, mid)
+    # where media: of a design item may stand
+    used = {}
+    def use(d, where): used.setdefault(d, []).append(where)
+    pb = st.get("page_background") if isinstance(st.get("page_background"), dict) else {}
+    for d in MEDIA_REF_RE.findall(str(pb.get("image") or "")):
+        if d in designs: use(d, "page_background")
+    st_rest = json.dumps({k: v for k, v in st.items() if k != "page_background"}, ensure_ascii=False) + json.dumps({k: v for k, v in pb.items() if k != "image"}, ensure_ascii=False)
+    for d in sorted(set(MEDIA_REF_RE.findall(st_rest)) & designs): F.append(f"stylesheet.json: media:{d} (design file) outside page_background.image – only there and in base.css (spec change 66)")
+    bp = os.path.join(pkg, st.get("base_css") or "base.css")
+    base = open(bp, encoding="utf-8").read() if os.path.exists(bp) else ""
+    bare = set(MEDIA_REF_RE.findall(PB_URL_RE.sub("", base)))   # media: outside url()
+    for d in sorted(set(MEDIA_REF_RE.findall(base))):
+        if d not in media: F.append(f"base.css: media:{d} does not exist in media.json"); continue
+        if d not in designs: F.append(f"base.css: media:{d} has type {media[d].get('type')} – in base.css only design files (media.json type \"design\"); an image of the content is a field (spec change 66)"); continue
+        if d in bare: F.append(f"base.css: media:{d} outside url() – write url(\"media:{d}\") (the import replaces it with the URL of the design file)"); continue
+        use(d, "base.css")
+    # a custom property of base.css with a design file, used in a component (= the file in component.css: phase 3)
+    props = {n_ for n_, v_ in re.findall(r"(--[\w-]+)\s*:\s*([^;{}]*)", base) if any(x in designs for x in MEDIA_REF_RE.findall(v_))}
+    # everywhere else: component files, base.js, pages, collections, sm-package.json
+    others = []
+    for root, dirs, files in os.walk(pkg):
+        rel_root = os.path.relpath(root, pkg).replace(os.sep, "/")
+        if rel_root.split("/")[0] in ("preview", "effects"): continue
+        for fn in files:
+            rel = (fn if rel_root == "." else f"{rel_root}/{fn}")
+            if rel in ("media.json", "stylesheet.json", st.get("base_css") or "base.css", "report.md", "design-log.md") or not fn.endswith((".json", ".jsonl", ".html", ".css", ".js")): continue
+            txt = open(os.path.join(root, fn), encoding="utf-8", errors="replace").read()
+            for d in sorted(set(MEDIA_REF_RE.findall(txt)) & designs): others.append(f"{rel}: media:{d}")
+            if props and rel.startswith("components/") and fn in ("component.css", "component.html"):
+                for pr in sorted(props):
+                    if re.search(r"var\(\s*" + re.escape(pr) + r"(?![\w-])", txt): others.append(f"{rel}: var({pr}) (a design file from base.css)")
+    for o in others: F.append(f"{o} – a design file only in stylesheet.json → page_background.image and base.css; not in component.css (the CMS view has the component CSS inline: phase 3), fields, rich text or other values – a decorative image of a component stays an image field or an svg data URI for now (spec change 66)")
+    for d in sorted(designs - set(used)): W.append(f"design file {d}: not used in page_background or base.css – it still becomes a design file (Design > Design Files)")
+    if items: ok.append(f"{len(items)} design file{'s' if len(items) != 1 else ''} ({total / 1e6:.2f} MB): " + ", ".join(f"{d} → {', '.join(sorted(set(u)))}" for d, u in sorted(used.items())) + (f"; unused {len(designs - set(used))}" if designs - set(used) else ""))
 
 def _select(soup, sel):
     try: return soup.select(DYN_PSEUDO.sub("", sel).strip() or "*")
@@ -2535,6 +2651,7 @@ def main(pkg):
         if os.path.isdir(os.path.join(pkg, d)) and d not in SYSTEM_DIRS: F.append(f"unknown folder in the root: {d}/ (system names: {', '.join(sorted(SYSTEM_DIRS))})")
     sm, media_l, st = J("sm-package.json"), J("media.json"), J("stylesheet.json")
     if not (sm and media_l is not None and st): return report(F, W, ok)
+    MEDIA_L[:] = media_l if isinstance(media_l, list) else []
     missing = [k for k in ("spec", "client", "mode", "level", "languages", "layout", "pages", "menu", "albums", "integrations", "libraries") if k not in sm]
     for k in missing: F.append(f"sm-package.json lacks '{k}'")
     if missing: return report(F, W, ok)
@@ -2564,11 +2681,12 @@ def main(pkg):
     if len(media) != len(media_l): F.append("media.json: duplicate ids")
     urls = {}
     for m in media_l:
+        if m.get("type") == "design": continue   # design files: design_checks (spec change 66)
         miss = [k for k in ("id", "album", "type", "alt", "origin", "used_in") if k not in m]
         if miss: F.append(f"media {m.get('id')}: lacks {', '.join(miss)}"); continue
         if m["album"] not in albums: F.append(f"media {m['id']}: album '{m['album']}' is not in sm-package.json → albums")
         if not m["id"].startswith(m["album"] + "/"): F.append(f"media {m['id']}: id does not start with its album")
-        if m["type"] not in MEDIA_TYPES: F.append(f"media {m['id']}: type {m['type']} (image, icon, video, audio or file)")
+        if m["type"] not in MEDIA_TYPES: F.append(f"media {m['id']}: type {m['type']} (image, icon, video, audio, file or design)")
         if not (m.get("url") or m.get("file")): F.append(f"media {m['id']}: neither url nor file")
         if m.get("url"):
             if m["url"] in urls: W.append(f"media {m['id']}: same url as {urls[m['url']]} – the import keeps one image in the library for both")
@@ -2806,6 +2924,7 @@ def main(pkg):
     theme_checks(pkg, comps, tokens_root, W)
     page_background_checks(pkg, st, tokens_root, F, W, ok)
     fixed_layer_checks(pkg, comps, st, F, W, ok)
+    design_checks(pkg, st, media_l, F, W, ok)
     platform_checks(pkg, sm, st, comps, tokens_root, F, W, ok)
     bjp = os.path.join(pkg, st.get("base_js") or "base.js")
     if os.path.exists(bjp):

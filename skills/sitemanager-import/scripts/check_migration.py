@@ -2,11 +2,12 @@
 """check_migration.py <html> [--md] – sitemanager-import skill, spec sm-package/2.
 Checks the 18 SiteManager migration rules (references/migration-rules.md) on a preview page
 (preview/index.html built by build_preview.py) or on any finished HTML page.
+A CSS background with a design file of the package (media.json type "design", spec change 66) is design, not a content photo (rule 8).
 Effects follow the effect contract (rules 15/16: decoration that may disappear; effect recipes may use
 their own IntersectionObserver to pause off-screen).
 Status per rule: OK / WARNING / FAIL / MANUAL / N/A.  --md = markdown table (for report.md).
 Exit code 1 if any rule FAILs."""
-import sys, re, os
+import sys, re, os, json
 from bs4 import BeautifulSoup
 
 IMG_EXT = r"\.(jpe?g|png|webp|svg|gif)(\?|$)"
@@ -82,7 +83,12 @@ def main(path, md=False):
         w = int(re.sub(r"\D", "", i.get("width") or "0") or 0)
         if not sname.lower().endswith(".svg") and not dec and not i.find_parent(attrs={"data-sm-logo": True}) and "logo" not in (i.get("alt", "").lower()) and w and w < 1200 and i.find_parent("main"):
             w8.append(f"{os.path.basename(sname.split('?')[0])} ({w} px)")
-    bgimg = re.findall(r"url\(\s*['\"]?(?!#|data:)[^)]*\.(?:jpe?g|png|webp)", css, re.I)
+    bgimg = re.findall(r"url\(\s*['\"]?((?!#|data:)[^)'\"]*\.(?:jpe?g|png|webp|avif|gif))", css, re.I)
+    mp = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(path))), "media.json")   # a preview inside a package: design files are design, not content (spec change 66)
+    if os.path.exists(mp):
+        try: dfiles = {m["file"] for m in json.load(open(mp, encoding="utf-8")) if isinstance(m, dict) and m.get("type") == "design" and m.get("file")}
+        except Exception: dfiles = set()
+        bgimg = [u for u in bgimg if not any(u.endswith(f) for f in dfiles)]
     if bgimg: p8.append(f"content photos as CSS background: {len(bgimg)}")
     r(8, "FAIL" if p8 else ("WARNING" if w8 else "OK"), f"{len(imgs)} <img> checked: alt, width/height, lazy below the fold, no CSS background photos" + (f"; problems: {p8}" if p8 else "") + (f"; narrower than 1200 px (ask the client for a better photo if it is shown large): {', '.join(sorted(set(w8)))}" if w8 else ""))
     # 9 gallery with lightbox

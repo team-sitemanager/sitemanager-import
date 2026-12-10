@@ -64,9 +64,11 @@ def main(pkg):
     pb = st.get("page_background")
     if isinstance(pb, dict) and pb.get("color"):
         img = pb.get("image")
-        filep = isinstance(img, str) and ("media:" in img or any(not u.lower().startswith("data:") for u in re.findall(r"url\(\s*[\"']?([^\"')]+)", img)))
+        dref = re.findall(r"media:([A-Za-z0-9._/-]*[A-Za-z0-9_-])", img) if isinstance(img, str) else []
+        props = ", ".join(f"{k} {pb[k]}" for k in ("repeat", "size", "position", "attachment") if pb.get(k))
+        fixed = "fixed" in str(pb.get("attachment") or "").lower()
         w(f"- [ ] page background (spec change 61): `--color_body-bg` = {pb['color']} in the Color Palette; CMS view, published site and cookie banner in that colour"
-          + ("; the pattern file is NOT imported (message in Checks)" if filep else ("; pattern on `body` in Tokens & Setup (" + ", ".join(f"{k} {pb[k]}" for k in ("repeat", "size", "position", "attachment") if pb.get(k)) + ")" if img else "")))
+          + (f"; design file `{dref[0]}` (spec change 66) " + ("as a fixed layer `body::before` in Tokens & Setup" if fixed else "on `body` in Tokens & Setup") + f" ({props}): behind every section and the footer, in the CMS view too" + ("; stays in place while scrolling, also on iOS" if fixed else "") if dref else ("; pattern on `body` in Tokens & Setup (" + props + ")" if img else "")))
     else:
         w("- [ ] no `page_background`: the page keeps the platform colour (usually white) – compare with the preview")
     ct = st.get("container")
@@ -74,6 +76,16 @@ def main(pkg):
         w(f"- [ ] container (spec change 54): `--container-width` = {ct['width']} + 2 × {ct['gutter']}, `--container-gutter` = {ct['gutter']}"
           + "".join(f", {k.split('_')[1]} {ct[k]}" for k in ("gutter_tablet", "gutter_mobile") if ct.get(k)) + "; sections as wide as in the preview")
     w(f"- [ ] `{st.get('base_css')}` and `{st.get('base_js')}` sitewide (reveal works: sections with `.reveal` appear)")
+    des = [m for m in media if m.get("type") == "design"]
+    if des:
+        w(f"\n### Design files (spec change 66; import step Stylesheet, part design_files)")
+        w(f"- [ ] plan of the step Stylesheet: \"{len(des)} design file{'s' if len(des) != 1 else ''}\"; after the step every one on Design > Design Files (top of the list), also an unused one; a second import adds 0 (\"already present\")")
+        for m in des:
+            nm = m.get("seo_name") or os.path.splitext(os.path.basename(m.get("file", "")))[0]
+            w(f"- [ ] `{m['id']}` → `{nm}{os.path.splitext(m.get('file', ''))[1]}` ({m.get('width')}×{m.get('height')}) used in: {'; '.join(map(str, m.get('used_in') or [])) or '–'}")
+        w("- [ ] *Replace* of a design file on the page Design Files → after publishing the new file on the site (same URL)")
+        w("- [ ] the step Media skips them (chip \"design files: in the step Stylesheet\", no error)")
+        media = [m for m in media if m.get("type") != "design"]
     w("\n### Media (import step D)")
     site = sm.get("site") or {}
     def mid(v): return v[6:] if isinstance(v, str) and v.startswith("media:") else None

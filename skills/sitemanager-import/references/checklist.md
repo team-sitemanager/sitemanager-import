@@ -31,7 +31,8 @@ sm-package.json
 - [ ] `integrations`: type embed (with `placement` footer|component:<id>|page:<slug> and `code`) or link
 
 media.json
-- [ ] unique ids; each item has `id`, `album`, `type` (image|icon|video|audio|file), `alt`, `origin` (original|generated|client), `used_in`, and `url` or `file`; the format fits the type
+- [ ] design files (spec change 66): every design element the client does not manage in the CMS (photo behind the page, pattern/texture file) is `type: "design"` with only `file` in `design/` (no `url`, `album`, `alt`), jpg/png/gif/webp/avif/svg, ≤ 5 MB and 6000 px (aim < 1 MB), a safe svg; `media:` of it only in `page_background.image` and `url("media:<id>")` in `base.css` – never in `component.css` or a field
+- [ ] unique ids; each item (other than `design`) has `id`, `album`, `type` (image|icon|video|audio|file), `alt`, `origin` (original|generated|client), `used_in`, and `url` or `file`; the format fits the type
 - [ ] `sm-package.json → site`: optional `theme` `light`|`dark` (dark only for a site that is dark everywhere; components keep their `data-theme`); `logo` and `favicon` are `media:<id>` of images; `site.logo` = the logo in the header (`data-sm-logo`); another logo version elsewhere is an image field with its own media item, not `data-sm-logo`
 - [ ] every image (url or file) ≤ 10 MB, longest side ≤ 4000 px, ≤ 25 megapixel (`width`/`height` filled in); larger → downloaded, max. 1920 px wide, delivered as `file` with `source_url`; logos svg or png ≤ ±1000 px without extra lines hidden by CSS; no network → a clear note in `report.md`
 - [ ] `id` starts with `<album>/`; the album exists in `sm-package.json → albums`
@@ -41,8 +42,8 @@ media.json
 
 stylesheet.json
 - [ ] has `colors`, `fonts`, `fonts_source` (object with `url`), `scale`, `buttons`, `base_css`, `base_js`; every colour value equals its token in `:root` of base.css
-- [ ] `page_background.color` = the background of the design as a token of `colors[]` (also white); a pattern only as CSS in `image` (gradients and/or an svg data URI with the colours written out, ≤ 4 KB, no `{ } ;` outside `url()`), never a file; `body` in `base.css` has the same background (spec change 61)
-- [ ] no `position: fixed` with a negative `z-index` in a component or `base.css` (it covers the other components in the CMS view); a photo behind the whole page = one header block with `data-sm-layer="background"` and one image field, mentioned in `report.md` (spec change 65)
+- [ ] `page_background.color` = the background of the design as a token of `colors[]` (also white); a pattern only as CSS in `image` (gradients and/or an svg data URI with the colours written out, ≤ 4 KB, no `{ } ;` outside `url()`), a file only as a design file `media:<id>` (one per `image`; spec change 66); `body` in `base.css` has the same colour/pattern, not the design file (spec change 61)
+- [ ] no `position: fixed` with a negative `z-index` in a component or `base.css` (it covers the other components in the CMS view); a photo behind the whole page = a design file in `page_background` (`size: cover`, `attachment: fixed`, `color` = the colour of the photo), no header block with `data-sm-layer="background"` (spec change 66; 65 b lapses)
 - [ ] `container` = the content width and the gutter of `.l-container` in the design (`width`, `gutter`, optional `gutter_tablet`/`gutter_mobile`; px or rem); no `spacing.container` (spec change 54)
 - [ ] the body text is **1rem** (`scale.body` 1rem + `size_px`; `body{font-size:1rem}`; no font-size on `html`/`:root`) and every rem in `base.css` and `component.css` is relative to it (spec change 52)
 - [ ] every button type a component uses (`data-button-type`, the options of a button type field) has an item in `buttons[]`, also an own type (`a-z0-9_-`, e.g. `light`); no button look and no CSS `border` on `.c-btn` in `base.css`; at least one `font` gives the line-height (e.g. `600 16px/1.2 …`) (spec change 59)

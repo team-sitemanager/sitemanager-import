@@ -9,7 +9,8 @@ import json, os, sys, zipfile, subprocess, datetime, zlib
 
 WHITELIST = {".json", ".html", ".css", ".js", ".md", ".txt", ".jpg", ".jpeg", ".png", ".gif", ".webp", ".svg", ".mp4",
              ".mp3", ".pdf", ".docx", ".xlsx", ".pptx",   # audio and documents
-             ".jsonl"}                                     # items of a collection, only in collections/ (spec change 56)
+             ".jsonl",                                     # items of a collection, only in collections/ (spec change 56)
+             ".avif"}                                      # design files (spec change 66)
 MAX = 100 * 1024 * 1024
 HERE = os.path.dirname(os.path.abspath(__file__))
 
