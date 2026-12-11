@@ -66,6 +66,12 @@ placements) = an album of albums[] or album:<slug> (error), no markers inside th
 text in the template, an album without items of the template's type or with items of the other type, example images that are not in
 the album or in another order than media.json. An image of the old site (client.domain or a media item's url) outside a field, in
 component.html, component.css or base.css (warning: the import does not change it, e.g. the hidden <img> of a lightbox).
+Buttons (spec change 67, Q79): a selector of a component that does not name c-btn but still reaches a .c-btn or something inside it
+(e.g. '[data-sm-comp=x] li span' on the span.c-btn__label) = error when it sets a look (color, background, font, text-, padding, border,
+opacity …), otherwise warning; one that reaches ul.c-btn-group / li.c-btn-item by element type only (li, ul) = warning (spacing,
+list-style and position: relative excepted); every type of buttons[] readable in both themes, also on hover: the text against its
+background (a transparent background = editor_defaults.<theme>.background, else colors[].surface; the dark theme uses 'dark' or, without
+it, the light colours) below 3:1 = error, below 4.5:1 = warning.
 Output: ✓ passed checks, ⚠ warnings, ✗ errors. Exit code 1 if there are errors."""
 import json, os, sys, re, subprocess, glob, shutil, html as htmlmod
 from bs4 import BeautifulSoup, Tag
@@ -1242,6 +1248,109 @@ def button_buttons_checks(st, sm_ver, known, comps_dark_types, tokens_root, F, W
     for t in sorted(comps_dark_types):
         if t in seen and "dark" not in seen[t]: W.append(f"stylesheet.json buttons: type {t} is used on a dark surface (data-theme=\"dark\") but has no 'dark' variant – the platform default is used there")
 
+BTN_LOOK = ("color", "background", "font", "text-", "letter-spacing", "line-height", "padding", "border", "opacity", "fill", "stroke", "box-shadow", "outline", "-webkit-text")
+
+def _el_name(e):
+    return e.name + "".join("." + c for c in e.get("class", []))
+
+def button_selector_checks(cid, soup, css, F, W):
+    """spec change 67 (Q79 a): a selector of a component on li, span, a … never reaches a platform button or its label.
+    The buttons sit in ul.c-btn-group > li.c-btn-item > a.c-btn > span.c-btn__label (wijziging 45), so a rule such as
+    '[data-sm-comp=x] li span { color }' also colours the label of a button. A rule that names c-btn itself is checked elsewhere."""
+    btn_ids, wrap_ids = {}, {}
+    for b in soup.select(".c-btn"):
+        btn_ids[id(b)] = b
+        for d in b.find_all(True): btn_ids[id(d)] = d
+    for w in soup.select(".c-btn-group, .c-btn-item"):
+        if id(w) not in btn_ids: wrap_ids[id(w)] = w
+    if not btn_ids: return
+    props = {}   # the same selector in several rules (e.g. in a media query) counts together
+    for sels, decl in css_rules(css):
+        for sel in sels: props.setdefault(sel, {}).update(decl)
+    done = set()
+    for sel, decl in props.items():
+        if "c-btn" in sel or sel in done: continue
+        q = re.sub(r"::?(before|after|placeholder|marker|selection|first-line|first-letter)\b", "", sel)
+        q = re.sub(r":(hover|focus-visible|focus-within|focus|active|visited|link)\b", "", q).strip()
+        if not q: continue
+        try: els = soup.select(q)
+        except Exception: continue
+        hb = [e for e in els if id(e) in btn_ids]; hw = [e for e in els if id(e) in wrap_ids]
+        lc = re.sub(r":(not|is|where|has)\(.*?\)", "", last_compound(q))
+        if re.search(r"[.\[#]", lc) or all(k.startswith(("margin", "gap", "row-gap", "column-gap", "list-style", "z-index")) or (k == "position" and decl[k] == "relative") for k in decl):
+            hw = []   # the group/item named by an own class (spacing of the row), or only spacing/list-style/position: relative: intended
+        if not (hb or hw): continue
+        done.add(sel)
+        if hb:
+            what = _el_name(hb[0]) + ("" if "c-btn" in " ".join(hb[0].get("class", [])) and hb[0].name == "a" else " in a.c-btn")
+            look = sorted(k for k in decl if k.startswith(BTN_LOOK))
+            msg = (f"component {cid}: {sel} also hits {what} of a button" + (f" and sets {', '.join(look)}" if look else "") +
+                   " – a selector of a component on li, span, a … never reaches a .c-btn or its label: narrow it (an own class on the own elements,"
+                   " a child combinator, or :not(.c-btn__label)); the look of a button comes from stylesheet.json → buttons[] (spec change 67)")
+            (F if look else W).append(msg)
+        else:
+            W.append(f"component {cid}: {sel} also hits {_el_name(hw[0])} (the button row) – narrow it to the own elements (an own class, a child combinator)"
+                     " so the rule does not change the platform button group; spacing for the row goes on a rule that names .c-btn-group (spec change 67)")
+
+def _contrast(a, b):
+    la, lb = luminance(a), luminance(b)
+    return (max(la, lb) + .05) / (min(la, lb) + .05)
+
+def _over(c, under):
+    a = c[3]
+    return (c[0] * a + under[0] * (1 - a), c[1] * a + under[1] * (1 - a), c[2] * a + under[2] * (1 - a), 1)
+
+def button_contrast_checks(st, tokens_root, F, W, ok):
+    """spec change 67 (Q79 b): every type of buttons[] is readable in both themes – the platform also shows the buttons in zones of the
+    other theme (e.g. its cookie modal with data-theme="light" on a dark site). Light = the top-level colours against the light background,
+    dark = 'dark' (or, without it, the same colours: the import uses them in dark zones) against the dark background; normal and hover.
+    The background of a theme = editor_defaults.<theme>.background, else colors[].surface, else white / near-black.
+    Below 3:1 = error (unreadable), below 4.5:1 = warning (WCAG AA for the label of a button)."""
+    btns = [b for b in st.get("buttons") or [] if isinstance(b, dict) and isinstance(b.get("type"), str) and b["type"] not in BTN_GROUP]
+    if not btns: return
+    toks = {c["token"]: str(c["value"]) for c in st.get("colors") or [] if isinstance(c, dict) and c.get("token") and c.get("value")}
+    toks.update(tokens_root or {})
+    ed = st.get("editor_defaults") if isinstance(st.get("editor_defaults"), dict) else {}
+    surf = {}
+    for c in st.get("colors") or []:
+        if isinstance(c, dict) and c.get("token"):
+            for th in (c.get("surface") if isinstance(c.get("surface"), list) else [c.get("surface")]):
+                if th in ("light", "dark"): surf.setdefault(th, c["token"])
+    def col(v):
+        if not isinstance(v, str): return None
+        if v.strip().lower() == "transparent": return (0, 0, 0, 0)
+        if "currentcolor" in v.lower(): return None
+        return color_of(v, toks)
+    def theme_bg(th):
+        t = (ed.get(th) or {}).get("background") if isinstance(ed.get(th), dict) else None
+        t = t or surf.get(th)
+        c = color_of(f"var({t})" if t and t.startswith("--") else t, toks) if t else None
+        if c is None: return ((255, 255, 255, 1) if th == "light" else (20, 20, 20, 1)), "white" if th == "light" else "near-black"
+        return _over(c, (255, 255, 255, 1)), t
+    bad = 0
+    for b in btns:
+        t = b["type"]
+        for th in ("light", "dark"):
+            under, uname = theme_bg(th)
+            src = b if th == "light" else (b["dark"] if isinstance(b.get("dark"), dict) else b)
+            note = "" if th == "light" or isinstance(b.get("dark"), dict) else " (no 'dark' variant: the import uses the light colours there)"
+            for state, pair in (("", src), (" hover", src.get("hover"))):
+                if not isinstance(pair, dict): continue
+                fgv, bgv = pair.get("color"), pair.get("background", "transparent" if t == "text" else None)
+                fg, bg = col(fgv), col(bgv)
+                if fg is None or bg is None: continue
+                bgs = _over(bg, under); fgs = _over(fg, bgs); r = _contrast(fgs, bgs)
+                where = f"stylesheet.json buttons {t}{'.dark' if th == 'dark' and src is not b else ''}{state.replace(' ', '.')}"
+                desc = f"text {fgv} on {bgv}" + (f" (= the {th} background {uname})" if bg[3] < 1 else "")
+                if r < 3:
+                    bad += 1
+                    F.append(f"{where}: {desc} in the {th} theme = contrast {r:.1f}:1{note} – unreadable; every button type must be readable in both themes "
+                             f"(the platform also shows it in zones of the other theme, e.g. its cookie modal with data-theme=\"light\"): give the type colours for the {th} theme (spec change 67)")
+                elif r < 4.5:
+                    bad += 1
+                    W.append(f"{where}: {desc} in the {th} theme = contrast {r:.1f}:1{note} – below 4.5:1 (WCAG AA for the label of a button; spec change 67)")
+    if not bad: ok.append(f"button contrast: {len(btns)} types readable in the light and the dark theme, also on hover (≥ 4.5:1)")
+
 def platform_checks(pkg, sm, st, comps, tokens_root, F, W, ok):
     ver = sm.get("platform_classes")
     if ver is None: F.append("sm-package.json lacks 'platform_classes' (e.g. \"0.5\": the boilerplate version whose classes the components use; spec change 39)"); contract = None
@@ -1324,6 +1433,7 @@ def platform_checks(pkg, sm, st, comps, tokens_root, F, W, ok):
                 bad = [k for k in decl if k in BTN_PROPS or k.startswith("padding") or k == "border-radius" or k.startswith("border-") and k.endswith("radius")]
                 if hov_: F.append(f"component {cid}: {s} – hover/focus of .c-btn comes from the global stylesheet (stylesheet.json → buttons[] hover); motion goes in base.css")
                 elif bad: F.append(f"component {cid}: {s} sets {', '.join(sorted(bad))} on .c-btn – a component never sets background, color, padding or border-radius of a platform button (stylesheet.json → buttons[]; a new look: an own type in buttons[], spec change 59)")
+        button_selector_checks(cid, soup, css, F, W)
         # buttons in the HTML
         for el in soup.find_all(class_="c-btn"):
             rt_ = el.find_parent(attrs={"data-sm-field": True})
@@ -1353,6 +1463,7 @@ def platform_checks(pkg, sm, st, comps, tokens_root, F, W, ok):
             elif el.name == "a" and not submit and not el.find_parent(attrs={"data-sm-field": True}) and not el.find_parent(attrs={"data-sm-menu": True}): W.append(f"component {cid}: button '{el.get_text(strip=True)[:30]}' has no fields – make it <name>_link + <name>_text so the client can edit it")
     if "buttons" in st:
         button_buttons_checks(st, ver, bool(contract), dark_types, tokens_root, F, W)
+        button_contrast_checks(st, tokens_root, F, W, ok)
     if st_types is not None:
         for t in sorted(used_types):
             if t in BTN_GROUP or t in st_types: continue

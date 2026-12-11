@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.0.0-beta.24 – 2026-12-11
+Buttons that a selector of a component reaches by accident, and buttons that are unreadable in one theme (spec change 67, Q79; found by the platform at the import of a package: a list rule `li span { color }` coloured the label of a button grey, and an outline type with light text on a transparent background was unreadable in the light cookie modal of the platform on a dark site). Rules for every package.
+- **No selector reaches a button by accident:** the buttons are `ul.c-btn-group > li.c-btn-item > a.c-btn > span.c-btn__label`, so rules of a component on `li`, `span`, `a`, `ul` … go on an own class or a child combinator (or `:not(.c-btn__label)`).
+- **Every type of `buttons[]` readable in both themes**, normal and hover: the light theme uses the top-level colours, the dark theme `dark` or, without it, the same colours (as the import does); a transparent background = the background of the theme (`editor_defaults.<theme>.background`, else `colors[].surface`, else white / near-black).
+- `check_package.py`: a selector of a component that does not name `c-btn` but reaches a `.c-btn` or an element in it = error when it sets a look (color, background, font, text-, padding, border, opacity …), otherwise warning; one that reaches `ul.c-btn-group`/`li.c-btn-item` by element type only = warning (an own class on the group, or only spacing, list-style or `position: relative`, give no message; the same selector in several rules, e.g. in a media query, counts together). Contrast of every type per theme and state: below 3:1 error, below 4.5:1 warning.
+- References: `spec-summary.md` (Root size and buttons), `checklist.md`, `SKILL.md`.
+
 ## 2.0.0-beta.23 – 2026-12-10
 Design files in the import (spec change 66, Q78; platform sprint 27 phase 2, decisions Dieter 10-12: every element of the design that the client does not manage in the CMS belongs in Design > Design Files, not in the media library).
 - **`media.json` type `"design"`**: only `file` (recommended folder `design/`), never `url`; no `album`, `alt` or `description`; jpg, jpeg, png, gif, webp, avif, svg; max 5 MB and 6000 px per side; an svg without script, `on…=`, `foreignObject`, external references or DOCTYPE/ENTITY; the name in Design Files = `seo_name` (or the file name), cleaned to a-z A-Z 0-9 - _. Every design item becomes a design file, also an unused one.
