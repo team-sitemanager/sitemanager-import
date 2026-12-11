@@ -36,6 +36,7 @@ The full spec is maintained by SiteManager; this summary covers everything a pac
   files/                 documents: pdf, docx, xlsx, pptx (when used)
   design/                design files: page background photo, pattern/texture files (spec change 66, when used)
   collections/<slug>.jsonl  items of a collection, one JSON object per line (spec change 56, when used)
+  llms.txt               llms.txt for the live site (llmstxt.org), links to the NEW URLs (spec change 68; make_llms_txt.py)
   preview/index.html     built from the package (not imported); preview/assets/ for lighter preview images
   design-log.md          decisions (client's language)
   report.md              client/sales report + result of the checks (client's language)
@@ -94,6 +95,10 @@ Required keys: `spec`, `platform_classes` (version of the platform classes contr
   - Subpages get the URL `/<main item slug>/<slug>` (for a label: the slug of the label); keep `pages[].slug` **without** the main item. `old_url` redirects go to that new URL.
   - **Multilingual**: `label` may be an object per language code (`{"nl": "Diensten", "fr": "Services"}`), labels without a page too; the menu is one tree for all languages. Optional **`pages[].slugs`** = the slug per other language (`{"fr": "pneus"}`); `pages[].slug` stays the primary-language slug and the key `menu[].page` refers to. Without a translation the other languages get the primary text and slug (AI translation at the end of the import).
 - **integrations[]**: `type` `embed` (the code goes into an `embed` field; `placement` = `footer` (every page, in a footer layout component) | `component:<id>` (a layout component too) | `page:<slug>`; `field` = `<component>.<field>`; `code` = the original embed code, unchanged) or `link` (only a URL used in link fields). Tracking, analytics and cookie banners are never included, only reported.
+- **llms (spec change 68)**: `"llms": {"file": "llms.txt", "source": "memory" | "generated"}` + `llms.txt` in the **root** (UTF-8 without BOM, max 1 MB, no `<?` or `<script`). The import puts it online in the step Pages and menu (after the redirects) as the extra file `/llms.txt`; a site that already has one (usually the one of Memory) gets the option "Overwrite the existing llms.txt" (on by default). No llms.txt in the package = only a message in Checks and report. Every package gets one:
+  - **source `memory`**: the project's SiteManager Memory already has an llms.txt (MCP tool `get_current_llms_txt`, or the download) → take it over with `make_llms_txt.py <package> --from <file> --write`.
+  - **source `generated`**: no access to Memory → `make_llms_txt.py <package> --write` builds it from the package: H1 = `client.name`, a blockquote with the description of the home page, a section with the pages (menu order, then other built pages), a section per collection with detail pages, a section per other language, `## Optional` = placeholder pages outside the menu (privacy, accessibility); one line per link `- [Title](URL): meta description`.
+  - **Links always to the new URLs** on the live domain: `https://<client.domain>/<slug>`, `/<main item>/<slug>` for a submenu page, `/<collection page>/<item slug>` for a detail page, `/<folder>/…` on a multilingual site. The llms.txt of Memory points to the old, crawled site (e.g. `/onzediensten`, `/blank`): `--from` turns every `old_url` (pages and items) into the new URL and drops links to pages that no longer exist. One file per site, in the primary language (with the links of the other languages in their own section).
 - **libraries** per component in `component.json` (names from the SiteManager library catalogue, e.g. `"Swiper"`); the list in `sm-package.json` is the union (info).
 
 ## layout

@@ -34,6 +34,14 @@ def main(pkg):
         if m.get("children"): s += " [submenu: " + ", ".join(item(c) for c in m["children"]) + "]"
         return s
     w("- [ ] menu in this order: " + " · ".join(item(m) for m in sm["menu"]))
+    lp = os.path.join(pkg, "llms.txt")   # spec change 68
+    if os.path.exists(lp):
+        lt = open(lp, encoding="utf-8-sig").read(); nl_ = len(re.findall(r"\]\(https?://", lt))
+        w(f"- [ ] **llms.txt** (source {(sm.get('llms') or {}).get('source', '?')}, {len(lt.encode('utf-8'))} bytes, {nl_} links): after the redirects online as extra file `/llms.txt` (Settings → Extra Files, installed if needed); "
+          "the website already had one (Memory) → the option \"Overwrite the existing llms.txt\" (on by default) replaces it; Checks and report (SEO): online / replaced / kept")
+        w("- [ ] every link in `/llms.txt` opens a page of the new site (no redirect, no 404)")
+    else:
+        w("- [ ] no llms.txt in the package: Checks and report (SEO) says \"package has no llms.txt\"; the platform makes none")
     w("\n### SEO per page (`pages[].meta`)\n\n| Page | Title | Description | OG image | Structured data |\n|---|---|---|---|---|")
     for p in sm["pages"]:
         m = p.get("meta", {}); sd = m.get("structured_data")

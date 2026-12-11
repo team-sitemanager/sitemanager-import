@@ -3125,6 +3125,8 @@ def main(pkg):
     editor_checks(pkg, comps, F, W, ok)
     album_checks(pkg, comps, media_l, albums, F, W, ok)
     old_site_image_checks(pkg, sm, media_l, W)
+    from make_llms_txt import llms_checks   # spec change 68
+    llms_checks(pkg, sm, F, W, ok)
     pref = set()
     for p_ in page_jsons(pkg) + glob.glob(os.path.join(pkg, "components", "*", "component.json")):
         txt_ = open(p_, encoding="utf-8").read()

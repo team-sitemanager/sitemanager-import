@@ -27,6 +27,7 @@ sm-package.json
 - [ ] every page has `meta` with `title` (≤ 65), `description` (≤ 160), `og_title`, `og_description`, `og_image` = `media:<id>` of an image (≥ 1200 px); `structured_data` objects have `@context` and `@type`, no `<script>`, only `media:` ids that exist; `noindex`/`nofollow` booleans; `canonical` `self` or URL
 - [ ] `menu`: each item exactly one of `page` (existing slug) / `url` / `anchor` (a-z0-9-, and a component root with `data-sm-anchor`), except a main item with only `label` + `children` (menu label without page); `children` only one level deep
 - [ ] `menu`: every page only once in the whole menu (main + submenus), never the home page as a child; a main item whose page is also one of its children is written as a label without `page`
+- [ ] `llms.txt` in the root + `"llms": {"file": "llms.txt", "source": "memory"|"generated"}` (spec change 68): UTF-8 without BOM, ≤ 1 MB, no `<?`/`<script`; first line `# <client.name>`, a `> summary`; every link to the site is a NEW URL of a page of the package (`/<main item>/<slug>` for a submenu page, `/<collection page>/<item slug>`, the language folder when multilingual), never an `old_url` or a page that no longer exists; external links are fine
 - [ ] `menu`: labels a string or an object per language code of `languages`; `pages[].slugs` only for language codes of `languages` (not the primary one), slugs a-z0-9- without the main item
 - [ ] `integrations`: type embed (with `placement` footer|component:<id>|page:<slug> and `code`) or link
 
